@@ -8,7 +8,7 @@
 
 class UEgHandleComponent;
 class UEgTetherSolver;
-struct FEgRope;
+struct FEgRopeState;
 
 UENUM(BlueprintType)
 enum class EEgHandSide : uint8
@@ -253,7 +253,7 @@ private:
 	FGripTarget FindBestGrip(const FEgHand& Hand) const;
 	void Grab(FEgHand& Hand, UEgHandleComponent* Handle);
 	void GrabRope(FEgHand& Hand, int32 RopeId, float RopeDistance);
-	int32 ChooseRopeReachDirection(const FEgRope& Rope, float RopeDistance) const;
+	int32 ChooseRopeReachDirection(const FEgRopeState& Rope, float RopeDistance) const;
 	void Release(FEgHand& Hand);
 	void UpdateTieGesture();
 	void DrawDebugHand(const FEgHand& Hand) const;
