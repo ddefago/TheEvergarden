@@ -265,7 +265,20 @@ bool UEgHandsComponent::TickRopeHold(FEgHand& Hand, float DeltaTime)
 		// The rope runs through the fingers: the hand stays where the arm holds it, and finds
 		// the rope there. Fall, and the hand slides up the rope until it reaches the end.
 		const FVector Desired = Shoulder + Hand.OffsetFromShoulder;
-		Hand.RopeDistance = Rope->FindNearestDistance(Desired, Hand.RopeDistance, RopeSlideWindow);
+		float NewDistance = Rope->FindNearestDistance(Desired, Hand.RopeDistance, RopeSlideWindow);
+
+		// And when you walk away from a knot, the rope is pulled through your hand: there must
+		// always be at least enough rope between the knot and your hand to reach your shoulder.
+		// This is what slides the hand to the end, where it starts to pull.
+		const float MinFromStart = Rope->IsTied(EEgRopeEnd::Start)
+			? FVector::Dist(Shoulder, Rope->GetTie(EEgRopeEnd::Start)->GetGripLocation()) - Hand.Length : 0.f;
+		const float MinFromEnd = Rope->IsTied(EEgRopeEnd::End)
+			? FVector::Dist(Shoulder, Rope->GetTie(EEgRopeEnd::End)->GetGripLocation()) - Hand.Length : 0.f;
+		if (MinFromStart + MinFromEnd <= Rope->Length)
+		{
+			NewDistance = FMath::Clamp(NewDistance, FMath::Max(MinFromStart, 0.f), Rope->Length - FMath::Max(MinFromEnd, 0.f));
+		}
+		Hand.RopeDistance = FMath::Clamp(NewDistance, 0.f, Rope->Length);
 	}
 
 	Hand.bRopePinned = bPinned;
