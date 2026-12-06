@@ -11,11 +11,16 @@ UEgCharacterMovementComponent::UEgCharacterMovementComponent()
 	AirControl = 0.3f;
 	bOrientRotationToMovement = true;
 	RotationRate = FRotator(0.f, 540.f, 0.f);
+
+	// Used by the tether solver to split pulls between you and what you hold (a 40 kg crate
+	// moves more than you do; a static anchor doesn't move at all).
+	Mass = 70.f;
 }
 
 void UEgCharacterMovementComponent::OnMovementUpdated(float DeltaSeconds, const FVector& OldLocation, const FVector& OldVelocity)
 {
 	Super::OnMovementUpdated(DeltaSeconds, OldLocation, OldVelocity);
+	LastTetherDeltaTime = DeltaSeconds;
 	ApplyTethers();
 }
 
@@ -29,7 +34,11 @@ void UEgCharacterMovementComponent::ApplyTethers()
 		return;
 	}
 
-	FVector Correction = Solver->ComputeBodyCorrection(UpdatedComponent, TetherIterations);
+	// Solve the whole tether world now (hands, crates, ropes), right after this frame's move, so
+	// the correction lands inside the same movement step. Only the first call per frame runs.
+	Solver->Step(LastTetherDeltaTime);
+
+	FVector Correction = Solver->ConsumeBodyCorrection(UpdatedComponent);
 	const FVector Up = -GetGravityDirection();
 
 	if (!Correction.IsNearlyZero(0.01f))
@@ -62,13 +71,15 @@ void UEgCharacterMovementComponent::ApplyTethers()
 	}
 
 	// Remove velocity that would stretch any taut tether. This is what turns a fall into a swing.
-	TArray<FVector> TautDirs;
-	Solver->GetTautDirections(UpdatedComponent, /*Tolerance*/ 0.5f, TautDirs);
+	// Against a moving crate, only the part faster than the crate is removed, so you can drag it.
+	TArray<FEgTautLink> TautLinks;
+	Solver->GetTautLinks(UpdatedComponent, TautLinks);
 
-	bTetherTaut = TautDirs.Num() > 0;
+	bTetherTaut = TautLinks.Num() > 0;
 
-	for (FVector Dir : TautDirs)
+	for (const FEgTautLink& Link : TautLinks)
 	{
+		FVector Dir = Link.Direction;
 		if (IsMovingOnGround())
 		{
 			// Walking velocity lives in the floor plane; keep it there.
@@ -79,7 +90,7 @@ void UEgCharacterMovementComponent::ApplyTethers()
 			}
 		}
 
-		const float Outward = FVector::DotProduct(Velocity, Dir);
+		const float Outward = FVector::DotProduct(Velocity - Link.PartnerVelocity, Dir);
 		if (Outward < 0.f)
 		{
 			Velocity -= Dir * Outward;

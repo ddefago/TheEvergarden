@@ -122,6 +122,7 @@ void UEgHandsComponent::TickComponent(float DeltaTime, ELevelTick TickType, FAct
 
 	TickHand(LeftHand, DeltaTime);
 	TickHand(RightHand, DeltaTime);
+	UpdateTieGesture();
 
 	if (LeftHandVisual)
 	{
@@ -139,6 +140,12 @@ void UEgHandsComponent::TickComponent(float DeltaTime, ELevelTick TickType, FAct
 	}
 }
 
+float UEgHandsComponent::GetSqueezeAmount(const FEgHand& Hand) const
+{
+	const float SqueezeRange = FMath::Max(1.f - SqueezeDeadZone, UE_KINDA_SMALL_NUMBER);
+	return FMath::Clamp((Hand.SqueezeInput - SqueezeDeadZone) / SqueezeRange, 0.f, 1.f);
+}
+
 void UEgHandsComponent::TickHand(FEgHand& Hand, float DeltaTime)
 {
 	const FVector Shoulder = GetShoulderLocation(Hand.Side);
@@ -146,76 +153,189 @@ void UEgHandsComponent::TickHand(FEgHand& Hand, float DeltaTime)
 	// Holding: the only decisions are "still holding?" and "how long is the tether?".
 	if (Hand.State == EEgHandState::Holding)
 	{
-		const UEgHandleComponent* Handle = Hand.Held.Get();
-		if (!Handle || !Handle->bEnabled || Hand.ReachInput < 0.5f)
+		if (Hand.HeldRopeId != INDEX_NONE)
 		{
+			if (TickRopeHold(Hand, DeltaTime))
+			{
+				return;
+			}
 			Release(Hand);
 		}
 		else
 		{
-			const float SqueezeRange = FMath::Max(1.f - SqueezeDeadZone, UE_KINDA_SMALL_NUMBER);
-			const float Squeeze = FMath::Clamp((Hand.SqueezeInput - SqueezeDeadZone) / SqueezeRange, 0.f, 1.f);
-			const float TargetLength = FMath::Lerp(ArmLength, MinLength, Squeeze);
-
-			Hand.Length = FMath::FInterpConstantTo(Hand.Length, TargetLength, DeltaTime, SqueezeSpeed);
-			if (UEgTetherSolver* S = Solver.Get())
+			const UEgHandleComponent* Handle = Hand.Held.Get();
+			if (!Handle || !Handle->bEnabled || Hand.ReachInput < 0.5f)
 			{
-				S->SetMaxLength(Hand.TetherId, Hand.Length);
+				Release(Hand);
 			}
-			Hand.Location = Handle->GetGripLocation();
-			return;
+			else
+			{
+				const float TargetLength = FMath::Lerp(ArmLength, MinLength, GetSqueezeAmount(Hand));
+				Hand.Length = FMath::FInterpConstantTo(Hand.Length, TargetLength, DeltaTime, SqueezeSpeed);
+				if (UEgTetherSolver* S = Solver.Get())
+				{
+					S->SetMaxLength(Hand.TetherId, Hand.Length);
+				}
+				Hand.Location = Handle->GetGripLocation();
+				return;
+			}
 		}
 	}
 
-	// Not holding: reach toward a handle, or rest.
+	// Not holding: reach toward a handle or rope, or rest.
 	const bool bReaching = Hand.ReachInput > 0.5f;
 	Hand.State = bReaching ? EEgHandState::Reaching : EEgHandState::Idle;
 
+	FGripTarget Best;
 	FVector Goal;
+	float MaxReach = ArmLength;
 	if (bReaching)
 	{
-		UEgHandleComponent* Best = FindBestHandle(Hand);
-		Hand.Target = Best;
-		Goal = Best ? Best->GetGripLocation() : Shoulder + GetAimDirection() * ArmLength;
+		Best = FindBestGrip(Hand);
+		Goal = Best.IsSet() ? Best.Location : Shoulder + GetAimDirection() * ArmLength;
+		if (Best.IsSet())
+		{
+			MaxReach = Best.MaxReach;
+		}
 	}
 	else
 	{
-		Hand.Target = nullptr;
 		Goal = GetRestLocation(Hand.Side);
 	}
+	Hand.Target = Best.Handle;
+	Hand.TargetRopeId = Best.RopeId;
+	Hand.TargetRopeDistance = Best.RopeDistance;
 
-	const FVector GoalOffset = (Goal - Shoulder).GetClampedToMaxSize(ArmLength);
-	Hand.OffsetFromShoulder = FMath::VInterpConstantTo(Hand.OffsetFromShoulder, GoalOffset, DeltaTime, ReachSpeed).GetClampedToMaxSize(ArmLength);
+	const FVector GoalOffset = (Goal - Shoulder).GetClampedToMaxSize(MaxReach);
+	Hand.OffsetFromShoulder = FMath::VInterpConstantTo(Hand.OffsetFromShoulder, GoalOffset, DeltaTime, ReachSpeed).GetClampedToMaxSize(MaxReach);
 	Hand.Location = Shoulder + Hand.OffsetFromShoulder;
 
-	// Reaching and grabbing are one action: the hand closes as soon as it arrives on the handle.
-	if (UEgHandleComponent* Target = Hand.Target.Get())
+	// Reaching and grabbing are one action: the hand closes as soon as it arrives.
+	if (Best.IsSet() && FVector::Dist(Hand.Location, Best.Location) <= Best.Radius)
 	{
-		if (FVector::Dist(Hand.Location, Target->GetGripLocation()) <= Target->GripRadius)
+		if (Best.Handle)
 		{
-			Grab(Hand, Target);
+			Grab(Hand, Best.Handle);
+		}
+		else
+		{
+			GrabRope(Hand, Best.RopeId, Best.RopeDistance);
 		}
 	}
 }
 
-UEgHandleComponent* UEgHandsComponent::FindBestHandle(const FEgHand& Hand) const
+bool UEgHandsComponent::TickRopeHold(FEgHand& Hand, float DeltaTime)
 {
+	UEgTetherSolver* S = Solver.Get();
+	const FEgRope* Rope = S ? S->FindRope(Hand.HeldRopeId) : nullptr;
+	if (!Rope || Hand.ReachInput < 0.5f || !S->FindTether(Hand.TetherId))
+	{
+		return false;
+	}
+
+	const FVector Shoulder = GetShoulderLocation(Hand.Side);
+
+	// Squeeze is binary on a rope for now: any squeeze fixes the hand. Its depth still pulls,
+	// exactly as on a handle.
+	const float Squeeze = GetSqueezeAmount(Hand);
+	const bool bPinned = Squeeze > 0.f;
+	const float TargetLength = FMath::Lerp(ArmLength, MinLength, Squeeze);
+	Hand.Length = FMath::FInterpConstantTo(Hand.Length, TargetLength, DeltaTime, SqueezeSpeed);
+
+	if (bPinned)
+	{
+		Hand.bRopeReaching = false;
+	}
+
+	if (Hand.bRopeReaching)
+	{
+		// Just closed on the rope: keep reaching along it until the arm is straight or the rope ends.
+		const float Next = FMath::Clamp(Hand.RopeDistance + Hand.RopeReachDirection * ReachSpeed * DeltaTime, 0.f, Rope->Length);
+		if (Next != Hand.RopeDistance && FVector::Dist(Shoulder, Rope->GetPoint(Next)) <= ArmLength)
+		{
+			Hand.RopeDistance = Next;
+		}
+		else
+		{
+			Hand.bRopeReaching = false;
+		}
+	}
+	else if (!bPinned)
+	{
+		// The rope runs through the fingers: the hand stays where the arm holds it, and finds
+		// the rope there. Fall, and the hand slides up the rope until it reaches the end.
+		const FVector Desired = Shoulder + Hand.OffsetFromShoulder;
+		Hand.RopeDistance = Rope->FindNearestDistance(Desired, Hand.RopeDistance, RopeSlideWindow);
+	}
+
+	Hand.bRopePinned = bPinned;
+	S->SetRopeGrip(Hand.TetherId, Hand.RopeDistance, bPinned);
+	S->SetMaxLength(Hand.TetherId, Hand.Length);
+
+	Hand.Location = Rope->GetPoint(Hand.RopeDistance);
+	Hand.OffsetFromShoulder = (Hand.Location - Shoulder).GetClampedToMaxSize(ArmLength);
+	return true;
+}
+
+UEgHandsComponent::FGripTarget UEgHandsComponent::FindBestGrip(const FEgHand& Hand) const
+{
+	FGripTarget Best;
+
 	const UEgTetherSolver* S = Solver.Get();
 	const UWorld* World = GetWorld();
 	if (!S || !World)
 	{
-		return nullptr;
+		return Best;
 	}
 
 	const FVector Shoulder = GetShoulderLocation(Hand.Side);
 	const FVector Aim = GetAimDirection();
+	const FVector Up = GetOwner() ? GetOwner()->GetActorUpVector() : FVector::UpVector;
 	const float CosCone = FMath::Cos(FMath::DegreesToRadians(ReachConeHalfAngle));
 	const FEgHand& Other = GetOtherHand(Hand.Side);
 
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(EgHandReach), /*bTraceComplex*/ false, GetOwner());
 
-	UEgHandleComponent* Best = nullptr;
 	float BestScore = TNumericLimits<float>::Max();
+
+	// Scores one candidate; returns false if it can't be reached at all.
+	auto Consider = [&](const FGripTarget& Candidate, const AActor* CandidateOwner, float ExtraScore)
+	{
+		const FVector ToGrip = Candidate.Location - Shoulder;
+		const float Dist = ToGrip.Size();
+		if (Dist > Candidate.MaxReach + Candidate.Radius)
+		{
+			return;
+		}
+
+		// Must be roughly where the player is looking (anything very close is always fine).
+		const FVector Dir = Dist > UE_KINDA_SMALL_NUMBER ? ToGrip / Dist : Aim;
+		const float CosAngle = FVector::DotProduct(Dir, Aim);
+		if (Dist > 30.f && CosAngle < CosCone)
+		{
+			return;
+		}
+
+		// No reaching through walls.
+		FHitResult Hit;
+		if (World->LineTraceSingleByChannel(Hit, Shoulder, Candidate.Location, ECC_Visibility, Params))
+		{
+			const bool bHitOwner = CandidateOwner && Hit.GetActor() == CandidateOwner;
+			if (!bHitOwner && Hit.Distance < Dist - Candidate.Radius)
+			{
+				return;
+			}
+		}
+
+		// Prefer close and centred.
+		const float Angle = FMath::Acos(FMath::Clamp(CosAngle, -1.f, 1.f));
+		const float Score = Dist / ArmLength + Angle / FMath::DegreesToRadians(ReachConeHalfAngle) + ExtraScore;
+		if (Score < BestScore)
+		{
+			BestScore = Score;
+			Best = Candidate;
+		}
+	};
 
 	for (const TWeakObjectPtr<UEgHandleComponent>& WeakHandle : S->GetHandles())
 	{
@@ -225,47 +345,39 @@ UEgHandleComponent* UEgHandsComponent::FindBestHandle(const FEgHand& Hand) const
 			continue;
 		}
 
-		const FVector Grip = Handle->GetGripLocation();
-		const FVector ToHandle = Grip - Shoulder;
-		const float Dist = ToHandle.Size();
-		if (Dist > ArmLength + Handle->GripRadius)
+		FGripTarget Candidate;
+		Candidate.Handle = Handle;
+		Candidate.Location = Handle->GetGripLocation();
+		Candidate.Radius = Handle->GripRadius;
+		Candidate.MaxReach = ArmLength;
+
+		// Prefer handles the other hand isn't already holding, so alternating hands naturally
+		// picks the next rung.
+		const bool bOtherHolds = Other.State == EEgHandState::Holding && Other.Held.Get() == Handle;
+		Consider(Candidate, Handle->GetOwner(), bOtherHolds ? 1.f : 0.f);
+	}
+
+	// Ropes: the closest point of each rope. A rope below you can be reached a bit further,
+	// standing in for bending down to pick it up.
+	for (const TPair<int32, FEgRope>& Pair : S->GetRopes())
+	{
+		const FEgRope& Rope = Pair.Value;
+		if (Rope.Particles.Num() < 2)
 		{
 			continue;
 		}
 
-		// Must be roughly where the player is looking (anything very close is always fine).
-		const FVector Dir = Dist > UE_KINDA_SMALL_NUMBER ? ToHandle / Dist : Aim;
-		const float CosAngle = FVector::DotProduct(Dir, Aim);
-		if (Dist > 30.f && CosAngle < CosCone)
-		{
-			continue;
-		}
+		FGripTarget Candidate;
+		Candidate.RopeId = Pair.Key;
+		Candidate.RopeDistance = Rope.FindNearestDistance(Shoulder);
+		Candidate.Location = Rope.GetPoint(Candidate.RopeDistance);
+		Candidate.Radius = RopeGripRadius;
 
-		// No reaching through walls.
-		FHitResult Hit;
-		if (World->LineTraceSingleByChannel(Hit, Shoulder, Grip, ECC_Visibility, Params))
-		{
-			const bool bHitHandleOwner = Hit.GetActor() && Hit.GetActor() == Handle->GetOwner();
-			if (!bHitHandleOwner && Hit.Distance < Dist - Handle->GripRadius)
-			{
-				continue;
-			}
-		}
+		const FVector Dir = (Candidate.Location - Shoulder).GetSafeNormal();
+		const float Below = FMath::Max(0.f, -FVector::DotProduct(Dir, Up));
+		Candidate.MaxReach = ArmLength + RopeStoopReach * Below;
 
-		// Prefer close and centred; prefer handles the other hand isn't already holding, so
-		// alternating hands naturally picks the next rung.
-		const float Angle = FMath::Acos(FMath::Clamp(CosAngle, -1.f, 1.f));
-		float Score = Dist / ArmLength + Angle / FMath::DegreesToRadians(ReachConeHalfAngle);
-		if (Other.State == EEgHandState::Holding && Other.Held.Get() == Handle)
-		{
-			Score += 1.f;
-		}
-
-		if (Score < BestScore)
-		{
-			BestScore = Score;
-			Best = Handle;
-		}
+		Consider(Candidate, Rope.Owner.Get(), 0.f);
 	}
 
 	return Best;
@@ -296,6 +408,134 @@ void UEgHandsComponent::Grab(FEgHand& Hand, UEgHandleComponent* Handle)
 	OnGrip.Broadcast(Hand.Side, Handle);
 }
 
+void UEgHandsComponent::GrabRope(FEgHand& Hand, int32 RopeId, float RopeDistance)
+{
+	UEgTetherSolver* S = Solver.Get();
+	USceneComponent* Body = GetBody();
+	const FEgRope* Rope = S ? S->FindRope(RopeId) : nullptr;
+	if (!Rope || !Body)
+	{
+		return;
+	}
+
+	const FVector Shoulder = GetShoulderLocation(Hand.Side);
+	Hand.Length = FMath::Min(FVector::Dist(Shoulder, Rope->GetPoint(RopeDistance)), ArmLength);
+	Hand.TetherId = S->AddRopeTether(Body, GetShoulderLocalOffset(Hand.Side), RopeId, RopeDistance, Hand.Length);
+	if (Hand.TetherId == INDEX_NONE)
+	{
+		return;
+	}
+
+	Hand.HeldRopeId = RopeId;
+	Hand.RopeDistance = RopeDistance;
+	Hand.bRopePinned = false;
+	Hand.RopeReachDirection = ChooseRopeReachDirection(*Rope, RopeDistance);
+	Hand.bRopeReaching = Hand.RopeReachDirection != 0;
+	Hand.Target = nullptr;
+	Hand.TargetRopeId = INDEX_NONE;
+	Hand.State = EEgHandState::Holding;
+	Hand.Location = Rope->GetPoint(RopeDistance);
+	Hand.OffsetFromShoulder = (Hand.Location - Shoulder).GetClampedToMaxSize(ArmLength);
+
+	OnGrip.Broadcast(Hand.Side, nullptr);
+}
+
+int32 UEgHandsComponent::ChooseRopeReachDirection(const FEgRope& Rope, float RopeDistance) const
+{
+	const bool bStartTied = Rope.IsTied(EEgRopeEnd::Start);
+	const bool bEndTied = Rope.IsTied(EEgRopeEnd::End);
+
+	// Loose rope: stay where you touched it.
+	if (!bStartTied && !bEndTied)
+	{
+		return 0;
+	}
+
+	// One end tied: reach toward it.
+	if (bStartTied != bEndTied)
+	{
+		return bStartTied ? -1 : 1;
+	}
+
+	// Both tied: toward where you look, preferring the side with more rope.
+	const FVector Here = Rope.GetPoint(RopeDistance);
+	const FVector TowardStart = (Rope.GetPoint(RopeDistance - Rope.SegmentLength) - Here).GetSafeNormal();
+	const FVector TowardEnd = (Rope.GetPoint(RopeDistance + Rope.SegmentLength) - Here).GetSafeNormal();
+	const FVector Aim = GetAimDirection();
+	const float StartSideLonger = Rope.Length > 0.f ? (2.f * RopeDistance - Rope.Length) / Rope.Length : 0.f; // -1..1
+
+	const float StartScore = FVector::DotProduct(Aim, TowardStart) + RopeLongerSideBias * StartSideLonger;
+	const float EndScore = FVector::DotProduct(Aim, TowardEnd) - RopeLongerSideBias * StartSideLonger;
+	return StartScore > EndScore ? -1 : 1;
+}
+
+void UEgHandsComponent::UpdateTieGesture()
+{
+	const bool bBothSqueezed =
+		LeftHand.State == EEgHandState::Holding && RightHand.State == EEgHandState::Holding &&
+		GetSqueezeAmount(LeftHand) >= TieSqueezeThreshold && GetSqueezeAmount(RightHand) >= TieSqueezeThreshold;
+
+	if (!bBothSqueezed)
+	{
+		bTieGestureLatched = false;
+		return;
+	}
+	if (bTieGestureLatched)
+	{
+		return;
+	}
+	bTieGestureLatched = true;
+
+	UEgTetherSolver* S = Solver.Get();
+	if (!S)
+	{
+		return;
+	}
+
+	// One hand on a rope end, the other on a handle: tie that end to that handle (or untie it,
+	// if that is already the knot).
+	for (FEgHand* RopeHand : { &LeftHand, &RightHand })
+	{
+		const FEgHand& HandleHand = GetOtherHand(RopeHand->Side);
+		UEgHandleComponent* Handle = HandleHand.Held.Get();
+		const FEgRope* Rope = S->FindRope(RopeHand->HeldRopeId);
+		if (!Rope || !Handle)
+		{
+			continue;
+		}
+
+		EEgRopeEnd End = EEgRopeEnd::Start;
+		if (RopeHand->RopeDistance <= TieEndTolerance)
+		{
+			End = EEgRopeEnd::Start;
+		}
+		else if (RopeHand->RopeDistance >= Rope->Length - TieEndTolerance)
+		{
+			End = EEgRopeEnd::End;
+		}
+		else
+		{
+			continue;
+		}
+
+		const int32 RopeId = RopeHand->HeldRopeId;
+		const UEgHandleComponent* CurrentTie = Rope->GetTie(End);
+		if (CurrentTie == Handle)
+		{
+			S->TieRope(RopeId, End, nullptr);
+		}
+		else if (!CurrentTie)
+		{
+			const float EndDistance = Rope->GetEndDistance(End);
+			S->TieRope(RopeId, End, Handle);
+			// The rope hand keeps hold right at the knot.
+			RopeHand->RopeDistance = EndDistance;
+			S->SetRopeGrip(RopeHand->TetherId, EndDistance, RopeHand->bRopePinned);
+		}
+		return;
+	}
+}
+
 void UEgHandsComponent::Release(FEgHand& Hand)
 {
 	if (Hand.State != EEgHandState::Holding)
@@ -312,6 +552,9 @@ void UEgHandsComponent::Release(FEgHand& Hand)
 
 	Hand.TetherId = INDEX_NONE;
 	Hand.Held = nullptr;
+	Hand.HeldRopeId = INDEX_NONE;
+	Hand.bRopePinned = false;
+	Hand.bRopeReaching = false;
 	Hand.State = EEgHandState::Idle;
 	Hand.OffsetFromShoulder = (Hand.Location - GetShoulderLocation(Hand.Side)).GetClampedToMaxSize(ArmLength);
 
@@ -336,6 +579,10 @@ void UEgHandsComponent::DrawDebugHand(const FEgHand& Hand) const
 	else if (Hand.State == EEgHandState::Holding)
 	{
 		Color = Hand.Length < ArmLength - 1.f ? FColor::Orange : FColor::Green;
+		if (Hand.HeldRopeId != INDEX_NONE && !Hand.bRopePinned)
+		{
+			Color = FColor::Cyan; // rope running through the fingers
+		}
 	}
 
 	DrawDebugLine(World, Shoulder, Hand.Location, Color, false, -1.f, SDPG_Foreground, 2.f);
@@ -343,6 +590,13 @@ void UEgHandsComponent::DrawDebugHand(const FEgHand& Hand) const
 	if (const UEgHandleComponent* Target = Hand.Target.Get())
 	{
 		DrawDebugSphere(World, Target->GetGripLocation(), Target->GripRadius, 8, FColor::Yellow, false, -1.f, SDPG_Foreground, 1.f);
+	}
+	else if (const UEgTetherSolver* S = Solver.Get())
+	{
+		if (const FEgRope* Rope = S->FindRope(Hand.TargetRopeId))
+		{
+			DrawDebugSphere(World, Rope->GetPoint(Hand.TargetRopeDistance), RopeGripRadius, 8, FColor::Yellow, false, -1.f, SDPG_Foreground, 1.f);
+		}
 	}
 #endif
 }

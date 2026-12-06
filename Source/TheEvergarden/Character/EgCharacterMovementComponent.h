@@ -9,8 +9,9 @@
 /**
  * Character movement that respects hand tethers.
  *
- * After the engine's normal walking/falling step, this asks UEgTetherSolver how far the capsule
- * must move to satisfy every held hand, moves it there (sweeping, so walls still block), and
+ * After the engine's normal walking/falling step, this runs UEgTetherSolver for the frame, asks
+ * how far the capsule must move to satisfy every held hand (on anchors, crates or ropes), moves
+ * it there (sweeping, so walls still block), and
  * removes the part of the velocity that would stretch a taut tether. That is all it takes for:
  *  - walking at arm's length to slide around an anchor,
  *  - stepping off a ledge to become a swing,
@@ -36,10 +37,6 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Tether", meta = (ClampMin = "0.0"))
 	float TetherLiftThreshold = 2.f;
 
-	/** Solver passes per step when more than one hand holds. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Tether", meta = (ClampMin = "1", ClampMax = "16"))
-	int32 TetherIterations = 4;
-
 	/** Is at least one tether on this character pulled tight right now? */
 	UFUNCTION(BlueprintPure, Category = "Evergarden|Tether")
 	bool IsTethered() const { return bTetherTaut; }
@@ -51,4 +48,5 @@ private:
 	void ApplyTethers();
 
 	bool bTetherTaut = false;
+	float LastTetherDeltaTime = 0.f;
 };
