@@ -29,6 +29,9 @@ namespace EgSolver
 	static constexpr int32 RopeMaxSubsteps = 4;
 	static constexpr int32 RopeIterations = 12;
 
+	/** How close (as a fraction of a segment) a particle may get to its neighbour's neighbour. */
+	static constexpr float RopeMinFoldRatio = 1.f;
+
 	/** Fraction of rope particle velocity lost per substep (air drag, keeps it calm). */
 	static constexpr float RopeDamping = 0.02f;
 
@@ -585,6 +588,63 @@ void UEgTetherSolver::Step(float DeltaTime)
 			Link.MaxLength = A.Reach + B.Reach + (B.Distance - A.Distance);
 			Links.Add(Link);
 		}
+
+		// Hands letting the rope run through their fingers. The rope can slide until the hand
+		// reaches the far end, so such a hand can be at most "arm + all the rope beyond the
+		// holder" away from whatever holds the rope. Walk past that and you pull, exactly as if
+		// you had slid to the end and gripped it.
+		for (const TPair<int32, FEgTether>& Pair : Tethers)
+		{
+			const FEgTether& Tether = Pair.Value;
+			if (Tether.RopeId != RopePair.Key || Tether.bRopePinned)
+			{
+				continue;
+			}
+			const float S = Tether.RopeDistance;
+			if (S <= RopeEndTolerance || S >= Rope.Length - RopeEndTolerance)
+			{
+				continue; // at an end: already a load point above
+			}
+
+			const FLoadPoint* Below = nullptr;
+			const FLoadPoint* Above = nullptr;
+			for (const FLoadPoint& Load : Loads)
+			{
+				if (Load.Holder == Tether.Body.Get())
+				{
+					continue; // your other hand doesn't hold you back
+				}
+				if (Load.Distance < S)
+				{
+					Below = &Load; // sorted, so the last one below is the nearest
+				}
+				else if (!Above)
+				{
+					Above = &Load;
+				}
+			}
+
+			const FPoint Shoulder = MakePoint(Tether.Body.Get(), Tether.GetBodyPoint());
+			if (Below)
+			{
+				// Rope can run out toward the end (or toward the next holder above).
+				const float Free = (Above ? Above->Distance : Rope.Length) - Below->Distance;
+				FLink Link;
+				Link.A = Below->Point;
+				Link.B = Shoulder;
+				Link.MaxLength = Below->Reach + Tether.MaxLength + Free;
+				Links.Add(Link);
+			}
+			if (Above)
+			{
+				const float Free = Above->Distance - (Below ? Below->Distance : 0.f);
+				FLink Link;
+				Link.A = Above->Point;
+				Link.B = Shoulder;
+				Link.MaxLength = Above->Reach + Tether.MaxLength + Free;
+				Links.Add(Link);
+			}
+		}
 	}
 
 	// Gauss-Seidel: project each stretched link in turn, split by inverse mass.
@@ -751,6 +811,50 @@ void UEgTetherSolver::SolveRope(FEgRopeState& Rope, int32 RopeId, float DeltaTim
 
 		for (int32 Iter = 0; Iter < RopeIterations; ++Iter)
 		{
+			// Hands: the rope point each hand holds must stay within the arm's length of its shoulder.
+			for (const FEgLightGrip& Grip : Grips)
+			{
+				const float F = FMath::Clamp(Grip.Distance, 0.f, Rope.Length) / Seg;
+				const int32 I = FMath::Clamp(FMath::FloorToInt(F), 0, Last - 1);
+				const float T = FMath::Clamp(F - I, 0.f, 1.f);
+				const FVector Point = FMath::Lerp(P[I].Position, P[I + 1].Position, T);
+				const FVector D = Point - Grip.Anchor;
+				const float Len = D.Size();
+				if (Len <= Grip.MaxLength || Len <= UE_KINDA_SMALL_NUMBER)
+				{
+					continue;
+				}
+				const float WA = (1.f - T) * InvMass(I);
+				const float WB = T * InvMass(I + 1);
+				const float Denominator = (1.f - T) * WA + T * WB;
+				if (Denominator <= UE_KINDA_SMALL_NUMBER)
+				{
+					continue;
+				}
+				const FVector N = D / Len;
+				const float Lambda = (Len - Grip.MaxLength) / Denominator;
+				P[I].Position -= N * (Lambda * WA);
+				P[I + 1].Position -= N * (Lambda * WB);
+			}
+
+			// No hairpins: a particle and its neighbour's neighbour stay at least most of a
+			// segment apart, so the rope bends but can't fold flat onto itself.
+			for (int32 I = 0; I + 2 < Num; ++I)
+			{
+				const float WA = InvMass(I);
+				const float WB = InvMass(I + 2);
+				const FVector D = P[I + 2].Position - P[I].Position;
+				const float Len = D.Size();
+				const float MinLen = Seg * RopeMinFoldRatio;
+				if (Len >= MinLen || Len <= UE_KINDA_SMALL_NUMBER || WA + WB <= 0.f)
+				{
+					continue;
+				}
+				const FVector Correction = D * ((Len - MinLen) / Len / (WA + WB));
+				P[I].Position += Correction * WA;
+				P[I + 2].Position -= Correction * WB;
+			}
+
 			// Links: neighbours no farther apart than one segment (slack is fine, stretch is not).
 			for (int32 I = 0; I < Last; ++I)
 			{
@@ -791,32 +895,6 @@ void UEgTetherSolver::SolveRope(FEgRopeState& Rope, int32 RopeId, float DeltaTim
 						P[I].Position = TiePoint + D * (MaxDist / FMath::Sqrt(DistSq));
 					}
 				}
-			}
-
-			// Hands: the rope point each hand holds must stay within the arm's length of its shoulder.
-			for (const FEgLightGrip& Grip : Grips)
-			{
-				const float F = FMath::Clamp(Grip.Distance, 0.f, Rope.Length) / Seg;
-				const int32 I = FMath::Clamp(FMath::FloorToInt(F), 0, Last - 1);
-				const float T = FMath::Clamp(F - I, 0.f, 1.f);
-				const FVector Point = FMath::Lerp(P[I].Position, P[I + 1].Position, T);
-				const FVector D = Point - Grip.Anchor;
-				const float Len = D.Size();
-				if (Len <= Grip.MaxLength || Len <= UE_KINDA_SMALL_NUMBER)
-				{
-					continue;
-				}
-				const float WA = (1.f - T) * InvMass(I);
-				const float WB = T * InvMass(I + 1);
-				const float Denominator = (1.f - T) * WA + T * WB;
-				if (Denominator <= UE_KINDA_SMALL_NUMBER)
-				{
-					continue;
-				}
-				const FVector N = D / Len;
-				const float Lambda = (Len - Grip.MaxLength) / Denominator;
-				P[I].Position -= N * (Lambda * WA);
-				P[I + 1].Position -= N * (Lambda * WB);
 			}
 		}
 
