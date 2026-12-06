@@ -59,9 +59,9 @@ void UEgHandsComponent::SetReachInput(EEgHandSide Side, float Value)
 	GetHandMutable(Side).ReachInput = FMath::Clamp(Value, 0.f, 1.f);
 }
 
-void UEgHandsComponent::SetGraspInput(EEgHandSide Side, float Value)
+void UEgHandsComponent::SetSqueezeInput(EEgHandSide Side, float Value)
 {
-	GetHandMutable(Side).GraspInput = FMath::Clamp(Value, 0.f, 1.f);
+	GetHandMutable(Side).SqueezeInput = FMath::Clamp(Value, 0.f, 1.f);
 }
 
 void UEgHandsComponent::ReleaseAll()
@@ -147,14 +147,14 @@ void UEgHandsComponent::TickHand(FEgHand& Hand, float DeltaTime)
 	if (Hand.State == EEgHandState::Holding)
 	{
 		const UEgHandleComponent* Handle = Hand.Held.Get();
-		if (!Handle || !Handle->bEnabled || Hand.GraspInput < GripThreshold)
+		if (!Handle || !Handle->bEnabled || Hand.ReachInput < 0.5f)
 		{
 			Release(Hand);
 		}
 		else
 		{
-			const float SqueezeRange = FMath::Max(1.f - SqueezeStart, UE_KINDA_SMALL_NUMBER);
-			const float Squeeze = FMath::Clamp((Hand.GraspInput - SqueezeStart) / SqueezeRange, 0.f, 1.f);
+			const float SqueezeRange = FMath::Max(1.f - SqueezeDeadZone, UE_KINDA_SMALL_NUMBER);
+			const float Squeeze = FMath::Clamp((Hand.SqueezeInput - SqueezeDeadZone) / SqueezeRange, 0.f, 1.f);
 			const float TargetLength = FMath::Lerp(ArmLength, MinLength, Squeeze);
 
 			Hand.Length = FMath::FInterpConstantTo(Hand.Length, TargetLength, DeltaTime, SqueezeSpeed);
@@ -188,11 +188,10 @@ void UEgHandsComponent::TickHand(FEgHand& Hand, float DeltaTime)
 	Hand.OffsetFromShoulder = FMath::VInterpConstantTo(Hand.OffsetFromShoulder, GoalOffset, DeltaTime, ReachSpeed).GetClampedToMaxSize(ArmLength);
 	Hand.Location = Shoulder + Hand.OffsetFromShoulder;
 
-	// Close on the handle once the hand is on it and grasp is pressed. Holding grasp while
-	// reaching catches the handle as soon as the hand arrives (useful while falling).
+	// Reaching and grabbing are one action: the hand closes as soon as it arrives on the handle.
 	if (UEgHandleComponent* Target = Hand.Target.Get())
 	{
-		if (Hand.GraspInput >= GripThreshold && FVector::Dist(Hand.Location, Target->GetGripLocation()) <= Target->GripRadius)
+		if (FVector::Dist(Hand.Location, Target->GetGripLocation()) <= Target->GripRadius)
 		{
 			Grab(Hand, Target);
 		}

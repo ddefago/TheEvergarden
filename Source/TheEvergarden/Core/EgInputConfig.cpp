@@ -31,12 +31,6 @@ namespace EgInput
 		Negate->bY = bY;
 		Negate->bZ = false;
 	}
-
-	static void MapScaled(UInputMappingContext* Context, const UInputAction* Action, const FKey& Key, float Scale)
-	{
-		FEnhancedActionKeyMapping& Mapping = Context->MapKey(Action, Key);
-		AddModifier<UInputModifierScalar>(Context, Mapping)->Scalar = FVector(Scale);
-	}
 }
 
 UEgInputConfig* UEgInputConfig::Create(UObject* Outer)
@@ -55,8 +49,8 @@ void UEgInputConfig::Build()
 	Jump       = MakeAction(this, TEXT("IA_Jump"), EInputActionValueType::Boolean);
 	ReachLeft  = MakeAction(this, TEXT("IA_ReachLeft"), EInputActionValueType::Boolean);
 	ReachRight = MakeAction(this, TEXT("IA_ReachRight"), EInputActionValueType::Boolean);
-	GraspLeft  = MakeAction(this, TEXT("IA_GraspLeft"), EInputActionValueType::Axis1D);
-	GraspRight = MakeAction(this, TEXT("IA_GraspRight"), EInputActionValueType::Axis1D);
+	SqueezeLeft  = MakeAction(this, TEXT("IA_SqueezeLeft"), EInputActionValueType::Axis1D);
+	SqueezeRight = MakeAction(this, TEXT("IA_SqueezeRight"), EInputActionValueType::Axis1D);
 
 	Mapping = NewObject<UInputMappingContext>(this, TEXT("IMC_Evergarden"), RF_Transient);
 	UInputMappingContext* C = Mapping;
@@ -93,18 +87,16 @@ void UEgInputConfig::Build()
 	C->MapKey(Jump, EKeys::Gamepad_FaceButton_Bottom);
 	C->MapKey(Jump, EKeys::SpaceBar);
 
-	// Hands. Gamepad is the real scheme (Daniel's ruling): R1 reach, R2 grasp; L1/L2 for left.
+	// Hands. Gamepad is the real scheme (Daniel's ruling): R1 reach-and-grab, R2 squeeze; L1/L2 for left.
 	C->MapKey(ReachRight, EKeys::Gamepad_RightShoulder);
 	C->MapKey(ReachLeft, EKeys::Gamepad_LeftShoulder);
-	C->MapKey(GraspRight, EKeys::Gamepad_RightTriggerAxis);
-	C->MapKey(GraspLeft, EKeys::Gamepad_LeftTriggerAxis);
+	C->MapKey(SqueezeRight, EKeys::Gamepad_RightTriggerAxis);
+	C->MapKey(SqueezeLeft, EKeys::Gamepad_LeftTriggerAxis);
 
-	// Keyboard/mouse stand-in until a proper scheme is designed. Mouse buttons hold without
-	// squeezing (a light trigger press); C / Z are a full squeeze.
-	C->MapKey(ReachRight, EKeys::E);
-	C->MapKey(ReachLeft, EKeys::Q);
-	MapScaled(C, GraspRight, EKeys::RightMouseButton, 0.25f);
-	MapScaled(C, GraspLeft, EKeys::LeftMouseButton, 0.25f);
-	C->MapKey(GraspRight, EKeys::C);
-	C->MapKey(GraspLeft, EKeys::Z);
+	// Keyboard/mouse stand-in until a proper scheme is designed: mouse buttons reach and grab,
+	// E / Q squeeze (full strength; keys aren't analog).
+	C->MapKey(ReachRight, EKeys::RightMouseButton);
+	C->MapKey(ReachLeft, EKeys::LeftMouseButton);
+	C->MapKey(SqueezeRight, EKeys::E);
+	C->MapKey(SqueezeLeft, EKeys::Q);
 }

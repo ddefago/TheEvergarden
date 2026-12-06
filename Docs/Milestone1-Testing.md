@@ -29,12 +29,14 @@ mesh or animation. The body is a grey cylinder and the hands are small spheres.
 |---|---|---|
 | Move / look | Left stick / right stick | WASD / mouse |
 | Jump | A | Space |
-| Reach right / left | R1 / L1 (hold) | E / Q (hold) |
-| Grasp right / left | R2 / L2 (analog) | Right / left mouse = hold, C / Z = full squeeze |
+| Reach and grab right / left | R1 / L1 (hold) | Right / left mouse (hold) |
+| Squeeze right / left | R2 / L2 (analog) | E / Q (full squeeze) |
 
-Grasp is analog: a light press **holds**, a deeper press **squeezes** (pulls you toward the
-handle). Ease off and you slide back out to arm's length. Let go fully and the hand opens.
-Holding reach and grasp together while falling catches a handle the moment the hand arrives.
+Reaching and grabbing are one action: hold R1 and the hand reaches for the best handle in
+view and closes on it the moment it arrives. Keep holding R1 to keep holding; let go to open
+the hand. That also means holding R1 while falling catches a handle as you pass it.
+Squeeze (R2) is analog and pulls you toward the held handle; the deeper the press, the closer.
+Ease off and you slide back out to arm's length.
 
 Debug drawing is on: arm lines are grey (idle), yellow (reaching), green/orange (holding),
 and the tether line turns red when it is pulled tight. Console commands:
@@ -43,11 +45,11 @@ and the tether line turns red when it is pulled tight. Console commands:
 ## What to try, and what "working" looks like
 
 1. **Each hand on its own.** Hold R1: only the right hand reaches, toward the nearest handle
-   you are looking at. Same for L1. Both together work too.
-2. **Tether.** Walk to the short post on the floor, reach and grasp its ring with a light R2,
+   you are looking at, and grabs it. Same for L1. Both together work too.
+2. **Tether.** Walk to the short post on the floor, hold R1 to grab its ring,
    then walk away. You stop at arm's length and slide around the post instead of passing it.
-3. **Climb.** From the floor, grab the lowest ladder rung, squeeze, reach the next rung with the
-   other hand, grasp, release the first, squeeze again. Repeat up the ledge face, over the lip
+3. **Climb.** From the floor, grab the lowest ladder rung, squeeze, grab the next rung with the
+   other hand, release the first, squeeze again. Repeat up the ledge face, over the lip
    ring and up the post until you are pulled over the lip and can stand on the ledge.
 4. **Haul up.** While hanging from any rung or ring, squeeze R2 fully. You rise toward the handle. Ease off and you drop
    back to arm's length.

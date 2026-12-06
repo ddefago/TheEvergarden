@@ -31,8 +31,8 @@ public:
 	UPROPERTY(Transient) TObjectPtr<UInputAction> Jump;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> ReachLeft;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> ReachRight;
-	UPROPERTY(Transient) TObjectPtr<UInputAction> GraspLeft;
-	UPROPERTY(Transient) TObjectPtr<UInputAction> GraspRight;
+	UPROPERTY(Transient) TObjectPtr<UInputAction> SqueezeLeft;
+	UPROPERTY(Transient) TObjectPtr<UInputAction> SqueezeRight;
 
 private:
 	void Build();

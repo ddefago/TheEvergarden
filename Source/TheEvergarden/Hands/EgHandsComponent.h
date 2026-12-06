@@ -39,13 +39,13 @@ struct FEgHand
 	UPROPERTY(BlueprintReadOnly, Category = "Hand")
 	EEgHandState State = EEgHandState::Idle;
 
-	/** Reach button (L1/R1), 0 or 1. */
+	/** Reach button (L1/R1), 0 or 1. Held = reach out, and hold whatever the hand closes on. */
 	UPROPERTY(BlueprintReadOnly, Category = "Hand")
 	float ReachInput = 0.f;
 
-	/** Grasp trigger (L2/R2), 0..1. Light press holds, deeper press squeezes. */
+	/** Squeeze trigger (L2/R2), 0..1. Pulls a held handle toward the chest; analog depth = how far. */
 	UPROPERTY(BlueprintReadOnly, Category = "Hand")
-	float GraspInput = 0.f;
+	float SqueezeInput = 0.f;
 
 	/** World-space hand position (for IK, visuals and grab checks). */
 	UPROPERTY(BlueprintReadOnly, Category = "Hand")
@@ -78,13 +78,12 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FEgHandGripSignature, EEgHandSide, 
  * shoulder to the handle (see UEgTetherSolver). This component only decides when a tether exists
  * and how long it is; UEgCharacterMovementComponent makes the body obey it.
  *
- * Input per hand: reach (button) and grasp (analog trigger).
- *  - Hold reach: the hand stretches toward the best handle in front of the camera.
- *  - Press grasp when the hand is on the handle: it closes. Holding grasp while reaching
- *    catches the handle as soon as the hand arrives.
- *  - Press grasp deeper: squeeze, the tether shortens toward MinLength. Ease off and it relaxes
- *    back to ArmLength.
- *  - Let go of grasp: release.
+ * Input per hand: reach (button) and squeeze (analog trigger).
+ *  - Hold reach: the hand stretches toward the best handle in front of the camera and grabs it
+ *    as soon as it arrives. Keep holding reach to keep holding the handle.
+ *  - Squeeze while holding: the tether shortens toward MinLength (deeper press = shorter). Ease
+ *    off and it relaxes back to ArmLength.
+ *  - Let go of reach: release.
  */
 UCLASS(ClassGroup = (Evergarden), meta = (BlueprintSpawnableComponent))
 class THEEVERGARDEN_API UEgHandsComponent : public UActorComponent
@@ -100,7 +99,7 @@ public:
 	void SetReachInput(EEgHandSide Side, float Value);
 
 	UFUNCTION(BlueprintCallable, Category = "Evergarden|Hands")
-	void SetGraspInput(EEgHandSide Side, float Value);
+	void SetSqueezeInput(EEgHandSide Side, float Value);
 
 	UFUNCTION(BlueprintCallable, Category = "Evergarden|Hands")
 	void ReleaseAll();
@@ -134,13 +133,9 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Hands", meta = (ClampMin = "1.0"))
 	float ReachSpeed = 450.f;
 
-	/** Grasp trigger value at which the hand closes and holds. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Hands", meta = (ClampMin = "0.01", ClampMax = "1.0"))
-	float GripThreshold = 0.1f;
-
-	/** Grasp trigger value where squeezing starts. Between GripThreshold and this, the hand just holds. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Hands", meta = (ClampMin = "0.01", ClampMax = "1.0"))
-	float SqueezeStart = 0.4f;
+	/** Trigger values below this are ignored, so a resting finger doesn't squeeze. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Hands", meta = (ClampMin = "0.0", ClampMax = "0.9"))
+	float SqueezeDeadZone = 0.05f;
 
 	/** Half-angle (degrees) of the cone in front of the camera searched for handles. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Hands", meta = (ClampMin = "1.0", ClampMax = "180.0"))

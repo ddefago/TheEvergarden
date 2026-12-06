@@ -23,10 +23,9 @@ struct FInputActionValue;
  *
  * Input is built in code (see UEgInputConfig) so the project needs no input assets yet:
  *   Gamepad: left stick move, right stick look, A jump,
- *            R1 reach right, R2 grasp right, L1 reach left, L2 grasp left.
+ *            R1 reach and grab right, R2 squeeze right, L1 / L2 the same for left.
  *   Keyboard/mouse fallback: WASD, mouse look, Space jump,
- *            E / Q reach right / left, right / left mouse grasp (hold only),
- *            C / Z full squeeze right / left.
+ *            right / left mouse reach and grab, E / Q squeeze right / left.
  */
 UCLASS()
 class THEEVERGARDEN_API AEgCharacter : public ACharacter
@@ -53,12 +52,12 @@ private:
 	void Look(const FInputActionValue& Value);
 	void ReachLeft(const FInputActionValue& Value);
 	void ReachRight(const FInputActionValue& Value);
-	void GraspLeft(const FInputActionValue& Value);
-	void GraspRight(const FInputActionValue& Value);
+	void SqueezeLeft(const FInputActionValue& Value);
+	void SqueezeRight(const FInputActionValue& Value);
 	void StopReachLeft();
 	void StopReachRight();
-	void StopGraspLeft();
-	void StopGraspRight();
+	void StopSqueezeLeft();
+	void StopSqueezeRight();
 
 	UPROPERTY(Transient)
 	TObjectPtr<UEgInputConfig> InputConfig;

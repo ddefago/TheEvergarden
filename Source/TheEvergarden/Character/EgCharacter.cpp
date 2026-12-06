@@ -118,10 +118,10 @@ void AEgCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompone
 	Input->BindAction(Config->ReachLeft, ETriggerEvent::Completed, this, &AEgCharacter::StopReachLeft);
 	Input->BindAction(Config->ReachRight, ETriggerEvent::Triggered, this, &AEgCharacter::ReachRight);
 	Input->BindAction(Config->ReachRight, ETriggerEvent::Completed, this, &AEgCharacter::StopReachRight);
-	Input->BindAction(Config->GraspLeft, ETriggerEvent::Triggered, this, &AEgCharacter::GraspLeft);
-	Input->BindAction(Config->GraspLeft, ETriggerEvent::Completed, this, &AEgCharacter::StopGraspLeft);
-	Input->BindAction(Config->GraspRight, ETriggerEvent::Triggered, this, &AEgCharacter::GraspRight);
-	Input->BindAction(Config->GraspRight, ETriggerEvent::Completed, this, &AEgCharacter::StopGraspRight);
+	Input->BindAction(Config->SqueezeLeft, ETriggerEvent::Triggered, this, &AEgCharacter::SqueezeLeft);
+	Input->BindAction(Config->SqueezeLeft, ETriggerEvent::Completed, this, &AEgCharacter::StopSqueezeLeft);
+	Input->BindAction(Config->SqueezeRight, ETriggerEvent::Triggered, this, &AEgCharacter::SqueezeRight);
+	Input->BindAction(Config->SqueezeRight, ETriggerEvent::Completed, this, &AEgCharacter::StopSqueezeRight);
 }
 
 void AEgCharacter::Move(const FInputActionValue& Value)
@@ -147,10 +147,10 @@ void AEgCharacter::Look(const FInputActionValue& Value)
 
 void AEgCharacter::ReachLeft(const FInputActionValue& Value)  { Hands->SetReachInput(EEgHandSide::Left, Value.Get<bool>() ? 1.f : 0.f); }
 void AEgCharacter::ReachRight(const FInputActionValue& Value) { Hands->SetReachInput(EEgHandSide::Right, Value.Get<bool>() ? 1.f : 0.f); }
-void AEgCharacter::GraspLeft(const FInputActionValue& Value)  { Hands->SetGraspInput(EEgHandSide::Left, Value.Get<float>()); }
-void AEgCharacter::GraspRight(const FInputActionValue& Value) { Hands->SetGraspInput(EEgHandSide::Right, Value.Get<float>()); }
+void AEgCharacter::SqueezeLeft(const FInputActionValue& Value)  { Hands->SetSqueezeInput(EEgHandSide::Left, Value.Get<float>()); }
+void AEgCharacter::SqueezeRight(const FInputActionValue& Value) { Hands->SetSqueezeInput(EEgHandSide::Right, Value.Get<float>()); }
 
 void AEgCharacter::StopReachLeft()  { Hands->SetReachInput(EEgHandSide::Left, 0.f); }
 void AEgCharacter::StopReachRight() { Hands->SetReachInput(EEgHandSide::Right, 0.f); }
-void AEgCharacter::StopGraspLeft()  { Hands->SetGraspInput(EEgHandSide::Left, 0.f); }
-void AEgCharacter::StopGraspRight() { Hands->SetGraspInput(EEgHandSide::Right, 0.f); }
+void AEgCharacter::StopSqueezeLeft()  { Hands->SetSqueezeInput(EEgHandSide::Left, 0.f); }
+void AEgCharacter::StopSqueezeRight() { Hands->SetSqueezeInput(EEgHandSide::Right, 0.f); }
