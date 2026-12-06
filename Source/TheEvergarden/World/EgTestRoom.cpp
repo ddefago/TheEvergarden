@@ -1,0 +1,144 @@
+// The Evergarden
+
+#include "World/EgTestRoom.h"
+#include "World/EgAnchor.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "GameFramework/PlayerStart.h"
+#include "UObject/ConstructorHelpers.h"
+
+namespace EgTestRoomLayout
+{
+	static const FVector TetherPostLocation(-300.f, -400.f, 0.f);
+	static constexpr float TetherPostHeight = 100.f;
+	static constexpr float WallRungInset = 8.f;   // rungs sit this far in front of the ledge face
+	static constexpr float SwingRingY = 300.f;    // lip ring for the swing test, away from the ladder
+	static constexpr int32 PostRungCount = 3;
+}
+
+AEgTestRoom::AEgTestRoom()
+{
+	PrimaryActorTick.bCanEverTick = false;
+
+	SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("Root")));
+
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> CubeMesh(TEXT("/Engine/BasicShapes/Cube.Cube"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> CylinderMesh(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+
+	auto MakePart = [this](const TCHAR* Name, UStaticMesh* Mesh, bool bCollide)
+	{
+		UStaticMeshComponent* Part = CreateDefaultSubobject<UStaticMeshComponent>(Name);
+		Part->SetupAttachment(GetRootComponent());
+		Part->SetStaticMesh(Mesh);
+		Part->SetMobility(EComponentMobility::Static);
+		if (!bCollide)
+		{
+			Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		}
+		return Part;
+	};
+
+	Floor = MakePart(TEXT("Floor"), CubeMesh.Object, true);
+	Ledge = MakePart(TEXT("Ledge"), CubeMesh.Object, true);
+	ClimbPost = MakePart(TEXT("ClimbPost"), CylinderMesh.Object, false);
+	TetherPost = MakePart(TEXT("TetherPost"), CylinderMesh.Object, true);
+}
+
+void AEgTestRoom::OnConstruction(const FTransform& Transform)
+{
+	Super::OnConstruction(Transform);
+	using namespace EgTestRoomLayout;
+
+	// Engine basic shapes are 100 cm across and centred on their origin.
+	Floor->SetRelativeLocation(FVector(0.f, 0.f, -10.f));
+	Floor->SetRelativeScale3D(FVector(RoomSize / 100.f, RoomSize / 100.f, 0.2f));
+
+	const float FrontX = GetLedgeFrontX();
+	Ledge->SetRelativeLocation(FVector(FrontX + LedgeDepth * 0.5f, 0.f, LedgeHeight * 0.5f));
+	Ledge->SetRelativeScale3D(FVector(LedgeDepth / 100.f, RoomSize / 100.f, LedgeHeight / 100.f));
+
+	const float PostHeight = RungSpacing * (PostRungCount + 1);
+	ClimbPost->SetRelativeLocation(FVector(FrontX + PostSetback + 6.f, 0.f, LedgeHeight + PostHeight * 0.5f));
+	ClimbPost->SetRelativeScale3D(FVector(0.08f, 0.08f, PostHeight / 100.f));
+
+	TetherPost->SetRelativeLocation(TetherPostLocation + FVector(0.f, 0.f, TetherPostHeight * 0.5f));
+	TetherPost->SetRelativeScale3D(FVector(0.2f, 0.2f, TetherPostHeight / 100.f));
+}
+
+void AEgTestRoom::BuildTestAnchors()
+{
+	using namespace EgTestRoomLayout;
+
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	Modify();
+	for (AActor* Old : SpawnedActors)
+	{
+		if (IsValid(Old))
+		{
+			Old->Destroy();
+		}
+	}
+	SpawnedActors.Reset();
+
+	const float FrontX = GetLedgeFrontX();
+	TArray<FVector> Local;
+
+	// Ladder up the ledge face (Y = 0), skipping any rung that would crowd the lip ring.
+	for (float Z = FirstRungHeight; Z < LedgeHeight - RungSpacing * 0.5f; Z += RungSpacing)
+	{
+		Local.Add(FVector(FrontX - WallRungInset, 0.f, Z));
+	}
+	// Lip ring at the top of the ladder.
+	Local.Add(FVector(FrontX - WallRungInset, 0.f, LedgeHeight + 4.f));
+	// Rungs up the post, to haul yourself over the lip.
+	for (int32 i = 1; i <= PostRungCount; ++i)
+	{
+		Local.Add(FVector(FrontX + PostSetback, 0.f, LedgeHeight + RungSpacing * i));
+	}
+	// Lip ring away from the ladder: hold it and step off the ledge to swing.
+	Local.Add(FVector(FrontX - WallRungInset, SwingRingY, LedgeHeight + 4.f));
+	// Ring on the short post: hold it and walk around to test the tether.
+	Local.Add(TetherPostLocation + FVector(0.f, 0.f, TetherPostHeight + 5.f));
+
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+
+	const FTransform RoomTransform = GetActorTransform();
+	for (const FVector& L : Local)
+	{
+		const FVector WorldLocation = RoomTransform.TransformPosition(L);
+		if (AEgAnchor* Anchor = World->SpawnActor<AEgAnchor>(WorldLocation, GetActorRotation(), Params))
+		{
+#if WITH_EDITOR
+			Anchor->SetFolderPath(TEXT("TestRoom"));
+#endif
+			SpawnedActors.Add(Anchor);
+		}
+	}
+
+	// A Player Start on the floor facing the ledge, unless the level already has one.
+	bool bHasPlayerStart = false;
+	for (TActorIterator<APlayerStart> It(World); It; ++It)
+	{
+		bHasPlayerStart = true;
+		break;
+	}
+	if (!bHasPlayerStart)
+	{
+		const FVector StartLocation = RoomTransform.TransformPosition(FVector(FrontX - 300.f, 0.f, 100.f));
+		if (APlayerStart* Start = World->SpawnActor<APlayerStart>(StartLocation, GetActorRotation(), Params))
+		{
+#if WITH_EDITOR
+			Start->SetFolderPath(TEXT("TestRoom"));
+#endif
+			SpawnedActors.Add(Start);
+		}
+	}
+}

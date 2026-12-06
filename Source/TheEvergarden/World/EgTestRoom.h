@@ -1,0 +1,76 @@
+// The Evergarden
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Actor.h"
+#include "EgTestRoom.generated.h"
+
+class AEgAnchor;
+class UStaticMeshComponent;
+
+/**
+ * Milestone 1 grey box: a floor, a ledge, a ladder of anchors up the ledge face and onto a
+ * post, a ring on the lip to swing from, and a short post with a ring for tether walking.
+ *
+ * Drop one into an empty level, then press "Build Test Anchors" in its Details panel. That
+ * spawns the anchors (and a Player Start if the level has none) as normal level actors, so
+ * you can move them around and save them with the map.
+ *
+ * Layout, in the room's local space (cm): floor top at Z=0 centred on the origin; ledge along
+ * the +X wall, its front face at X = RoomSize/2 - LedgeDepth.
+ */
+UCLASS()
+class THEEVERGARDEN_API AEgTestRoom : public AActor
+{
+	GENERATED_BODY()
+
+public:
+	AEgTestRoom();
+
+	virtual void OnConstruction(const FTransform& Transform) override;
+
+	/** Spawn (or respawn) the test anchors and a Player Start. */
+	UFUNCTION(CallInEditor, Category = "Evergarden")
+	void BuildTestAnchors();
+
+	UPROPERTY(EditAnywhere, Category = "Evergarden", meta = (ClampMin = "500.0"))
+	float RoomSize = 2000.f;
+
+	UPROPERTY(EditAnywhere, Category = "Evergarden", meta = (ClampMin = "50.0"))
+	float LedgeHeight = 400.f;
+
+	UPROPERTY(EditAnywhere, Category = "Evergarden", meta = (ClampMin = "100.0"))
+	float LedgeDepth = 600.f;
+
+	/** Vertical gap between ladder anchors. Must stay under the hands' reach (ArmLength). */
+	UPROPERTY(EditAnywhere, Category = "Evergarden", meta = (ClampMin = "20.0"))
+	float RungSpacing = 60.f;
+
+	/** How far back from the ledge front the climbing post stands. */
+	UPROPERTY(EditAnywhere, Category = "Evergarden", meta = (ClampMin = "0.0"))
+	float PostSetback = 20.f;
+
+	/** Height of the lowest wall rung above the floor. */
+	UPROPERTY(EditAnywhere, Category = "Evergarden", meta = (ClampMin = "0.0"))
+	float FirstRungHeight = 190.f;
+
+private:
+	float GetLedgeFrontX() const { return RoomSize * 0.5f - LedgeDepth; }
+
+	UPROPERTY(VisibleAnywhere, Category = "Evergarden")
+	TObjectPtr<UStaticMeshComponent> Floor;
+
+	UPROPERTY(VisibleAnywhere, Category = "Evergarden")
+	TObjectPtr<UStaticMeshComponent> Ledge;
+
+	UPROPERTY(VisibleAnywhere, Category = "Evergarden")
+	TObjectPtr<UStaticMeshComponent> ClimbPost;
+
+	UPROPERTY(VisibleAnywhere, Category = "Evergarden")
+	TObjectPtr<UStaticMeshComponent> TetherPost;
+
+	/** Actors spawned by BuildTestAnchors, so a rebuild replaces them. */
+	UPROPERTY()
+	TArray<TObjectPtr<AActor>> SpawnedActors;
+};
