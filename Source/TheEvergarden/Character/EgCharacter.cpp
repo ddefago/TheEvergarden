@@ -47,11 +47,11 @@ AEgCharacter::AEgCharacter(const FObjectInitializer& ObjectInitializer)
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> SphereMesh(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> CubeMesh(TEXT("/Engine/BasicShapes/Cube.Cube"));
 
-	auto MakeShape = [this](const TCHAR* Name, UStaticMesh* Mesh, const FVector& Location, const FVector& Scale)
+	auto MakeShape = [this](const TCHAR* Name, UStaticMesh* ShapeMesh, const FVector& Location, const FVector& Scale)
 	{
 		UStaticMeshComponent* Shape = CreateDefaultSubobject<UStaticMeshComponent>(Name);
 		Shape->SetupAttachment(GetRootComponent());
-		Shape->SetStaticMesh(Mesh);
+		Shape->SetStaticMesh(ShapeMesh);
 		Shape->SetRelativeLocation(Location);
 		Shape->SetRelativeScale3D(Scale);
 		Shape->SetCollisionEnabled(ECollisionEnabled::NoCollision);

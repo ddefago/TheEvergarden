@@ -27,11 +27,11 @@ AEgTestRoom::AEgTestRoom()
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> CubeMesh(TEXT("/Engine/BasicShapes/Cube.Cube"));
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> CylinderMesh(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
 
-	auto MakePart = [this](const TCHAR* Name, UStaticMesh* Mesh, bool bCollide)
+	auto MakePart = [this](const TCHAR* Name, UStaticMesh* PartMesh, bool bCollide)
 	{
 		UStaticMeshComponent* Part = CreateDefaultSubobject<UStaticMeshComponent>(Name);
 		Part->SetupAttachment(GetRootComponent());
-		Part->SetStaticMesh(Mesh);
+		Part->SetStaticMesh(PartMesh);
 		Part->SetMobility(EComponentMobility::Static);
 		if (!bCollide)
 		{
