@@ -48,19 +48,19 @@ Directions are as seen from the Player Start, facing the ledge.
 | Move / look / jump | Left stick / right stick / A | WASD / mouse / Space |
 | Reach and hold right / left | R1 / L1 (hold) | Right / left mouse (hold) |
 | Squeeze right / left | R2 / L2 | E / Q |
-| **Tie / untie a rope end** | **Y** | **F** |
 
 On a rope:
 - **R1 alone**: the rope runs through your fingers. Your hand stays where your arm holds it
   and slides along the rope; once it reaches an end, it holds the end and pulls.
-- **R1 + R2**: the hand is fixed on the rope (any squeeze; binary for now), and pulls you in
-  like on a handle (deeper = closer).
+- **R1 + R2**: the hand is fixed on the rope (any squeeze; binary for now) and pulls it toward
+  your chest (deeper = closer). Who moves is physics: rope to an anchor pulls you in, rope to a
+  light crate pulls the crate to you.
 - **Reaching** goes to the closest point of the rope, then slides along it as far as your arm
   allows: not at all on a loose rope, toward the tied end if one end is tied, and toward where
   you look (preferring the longer side) if both ends are tied.
-- **Y / F** with a hand holding a rope end: ties it to the nearest handle near that hand.
-  Otherwise: unties the nearest knot within arm's length. This button is a stand-in until you
-  decide how tying should work.
+- **Tying**: hold a rope end in one hand and a handle in the other, then squeeze both triggers
+  fully. The end is tied to that handle. Doing the same on a knot (the tied end in one hand, its
+  handle in the other) unties it. Let go of a trigger before doing it again.
 
 Debug colours: an arm in **cyan** is holding a rope loosely (sliding); green/orange is fixed.
 `eg.Tether.Debug 2` also draws each rope particle as a pink dot.
@@ -74,8 +74,9 @@ Debug colours: an arm in **cyan** is holding a rope loosely (sliding); green/ora
 3. **Pick up the loose rope.** Look down at it and hold R1 (the hand stoops to reach the
    floor). Walk away with R1 only: the rope runs through your hand until you reach its end,
    then you drag the whole rope. Squeeze to grip mid-rope instead.
-4. **Tie it.** Holding an end, walk to the short post's ring and press Y. Pick up the other
-   end, walk to the crate, press Y near one of its handles. Now drag the crate around the post
+4. **Tie it.** Holding an end in one hand, walk to the short post, hold its ring with the other
+   hand and squeeze both fully. Pick up the other end, go to the crate, hold a crate handle
+   with your free hand, squeeze both. Now drag the crate around the post
    by hand, or pull the rope to reel the crate in.
 5. **Climb the rope.** At the climb rope, hold R1: the hand reaches up the rope (toward the
    tied end). Squeeze it to lift off, reach up with the other hand, squeeze, release the

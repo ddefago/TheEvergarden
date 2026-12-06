@@ -122,6 +122,7 @@ void UEgHandsComponent::TickComponent(float DeltaTime, ELevelTick TickType, FAct
 
 	TickHand(LeftHand, DeltaTime);
 	TickHand(RightHand, DeltaTime);
+	UpdateTieGesture();
 
 	if (LeftHandVisual)
 	{
@@ -468,29 +469,47 @@ int32 UEgHandsComponent::ChooseRopeReachDirection(const FEgRope& Rope, float Rop
 	return StartScore > EndScore ? -1 : 1;
 }
 
-void UEgHandsComponent::TieOrUntie()
+void UEgHandsComponent::UpdateTieGesture()
 {
+	const bool bBothSqueezed =
+		LeftHand.State == EEgHandState::Holding && RightHand.State == EEgHandState::Holding &&
+		GetSqueezeAmount(LeftHand) >= TieSqueezeThreshold && GetSqueezeAmount(RightHand) >= TieSqueezeThreshold;
+
+	if (!bBothSqueezed)
+	{
+		bTieGestureLatched = false;
+		return;
+	}
+	if (bTieGestureLatched)
+	{
+		return;
+	}
+	bTieGestureLatched = true;
+
 	UEgTetherSolver* S = Solver.Get();
 	if (!S)
 	{
 		return;
 	}
 
-	// Tie: a hand holding a free rope end ties it to the nearest handle within reach of the hand.
-	for (FEgHand* Hand : { &RightHand, &LeftHand })
+	// One hand on a rope end, the other on a handle: tie that end to that handle (or untie it,
+	// if that is already the knot).
+	for (FEgHand* RopeHand : { &LeftHand, &RightHand })
 	{
-		const FEgRope* Rope = Hand->State == EEgHandState::Holding ? S->FindRope(Hand->HeldRopeId) : nullptr;
-		if (!Rope)
+		const FEgHand& HandleHand = GetOtherHand(RopeHand->Side);
+		UEgHandleComponent* Handle = HandleHand.Held.Get();
+		const FEgRope* Rope = S->FindRope(RopeHand->HeldRopeId);
+		if (!Rope || !Handle)
 		{
 			continue;
 		}
 
 		EEgRopeEnd End = EEgRopeEnd::Start;
-		if (Hand->RopeDistance <= TieEndTolerance)
+		if (RopeHand->RopeDistance <= TieEndTolerance)
 		{
 			End = EEgRopeEnd::Start;
 		}
-		else if (Hand->RopeDistance >= Rope->Length - TieEndTolerance)
+		else if (RopeHand->RopeDistance >= Rope->Length - TieEndTolerance)
 		{
 			End = EEgRopeEnd::End;
 		}
@@ -498,69 +517,22 @@ void UEgHandsComponent::TieOrUntie()
 		{
 			continue;
 		}
-		if (Rope->IsTied(End))
-		{
-			continue;
-		}
 
-		UEgHandleComponent* Nearest = nullptr;
-		float NearestDist = TieReach;
-		for (const TWeakObjectPtr<UEgHandleComponent>& WeakHandle : S->GetHandles())
+		const int32 RopeId = RopeHand->HeldRopeId;
+		const UEgHandleComponent* CurrentTie = Rope->GetTie(End);
+		if (CurrentTie == Handle)
 		{
-			UEgHandleComponent* Handle = WeakHandle.Get();
-			if (!Handle || !Handle->bEnabled)
-			{
-				continue;
-			}
-			const float Dist = FVector::Dist(Handle->GetGripLocation(), Hand->Location);
-			if (Dist < NearestDist)
-			{
-				NearestDist = Dist;
-				Nearest = Handle;
-			}
+			S->TieRope(RopeId, End, nullptr);
 		}
-
-		if (Nearest)
+		else if (!CurrentTie)
 		{
-			const int32 RopeId = Hand->HeldRopeId;
 			const float EndDistance = Rope->GetEndDistance(End);
-			S->TieRope(RopeId, End, Nearest);
-			// The hand keeps hold of the rope right at the knot.
-			Hand->RopeDistance = EndDistance;
-			S->SetRopeGrip(Hand->TetherId, EndDistance, Hand->bRopePinned);
-			return;
+			S->TieRope(RopeId, End, Handle);
+			// The rope hand keeps hold right at the knot.
+			RopeHand->RopeDistance = EndDistance;
+			S->SetRopeGrip(RopeHand->TetherId, EndDistance, RopeHand->bRopePinned);
 		}
-	}
-
-	// Untie: the nearest tied rope end within arm's length of either shoulder.
-	int32 BestRope = INDEX_NONE;
-	EEgRopeEnd BestEnd = EEgRopeEnd::Start;
-	float BestDist = ArmLength;
-	for (const TPair<int32, FEgRope>& Pair : S->GetRopes())
-	{
-		for (const EEgRopeEnd End : { EEgRopeEnd::Start, EEgRopeEnd::End })
-		{
-			const UEgHandleComponent* Tie = Pair.Value.GetTie(End);
-			if (!Tie)
-			{
-				continue;
-			}
-			for (const EEgHandSide Side : { EEgHandSide::Left, EEgHandSide::Right })
-			{
-				const float Dist = FVector::Dist(Tie->GetGripLocation(), GetShoulderLocation(Side));
-				if (Dist < BestDist)
-				{
-					BestDist = Dist;
-					BestRope = Pair.Key;
-					BestEnd = End;
-				}
-			}
-		}
-	}
-
-	if (BestRope != INDEX_NONE)
-	{
-		S->TieRope(BestRope, BestEnd, nullptr);
+		return;
 	}
 }
 

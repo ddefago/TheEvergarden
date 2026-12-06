@@ -112,8 +112,9 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FEgHandGripSignature, EEgHandSide, 
  *  - Holding without squeezing, the rope runs through the fingers: the hand stays where the arm
  *    puts it and slides along the rope, until it reaches an end and pulls.
  *  - Squeezing fixes the hand on the rope (and pulls, like on a handle). Binary for now.
- *  - TieOrUntie(): a hand holding a rope end ties it to the nearest handle; otherwise the nearest
- *    tied end in reach is untied.
+ *  - Tying: hold a rope end in one hand and a handle in the other, then squeeze both fully.
+ *    The end is tied to that handle. The same gesture on a knot (the tied end and its handle)
+ *    unties it.
  */
 UCLASS(ClassGroup = (Evergarden), meta = (BlueprintSpawnableComponent))
 class THEEVERGARDEN_API UEgHandsComponent : public UActorComponent
@@ -134,9 +135,6 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Evergarden|Hands")
 	void ReleaseAll();
 
-	/** Tie a held rope end to the nearest handle, or untie the nearest tied rope end in reach. */
-	UFUNCTION(BlueprintCallable, Category = "Evergarden|Hands")
-	void TieOrUntie();
 
 	// Queries
 
@@ -198,9 +196,9 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Hands|Rope", meta = (ClampMin = "0.0"))
 	float TieEndTolerance = 30.f;
 
-	/** How far (cm) from the hand a handle can be to tie a rope end to it. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Hands|Rope", meta = (ClampMin = "1.0"))
-	float TieReach = 50.f;
+	/** Both squeezes must be at least this deep (0..1) to tie or untie. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Hands|Rope", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float TieSqueezeThreshold = 0.9f;
 
 	/** Shoulder positions relative to the actor (X forward, Y right, Z up). Left uses -Y. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Hands")
@@ -257,6 +255,7 @@ private:
 	void GrabRope(FEgHand& Hand, int32 RopeId, float RopeDistance);
 	int32 ChooseRopeReachDirection(const FEgRope& Rope, float RopeDistance) const;
 	void Release(FEgHand& Hand);
+	void UpdateTieGesture();
 	void DrawDebugHand(const FEgHand& Hand) const;
 
 	UPROPERTY(Transient)
@@ -266,4 +265,7 @@ private:
 	FEgHand RightHand;
 
 	TWeakObjectPtr<UEgTetherSolver> Solver;
+
+	/** The tie gesture fires once per full double squeeze; let go of a trigger to do it again. */
+	bool bTieGestureLatched = false;
 };
