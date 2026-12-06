@@ -9,6 +9,7 @@
 class AEgAnchor;
 struct FActorSpawnParameters;
 class UStaticMeshComponent;
+class UPointLightComponent;
 
 /**
  * Grey-box test room: a floor, a ledge, a ladder of anchors up the ledge face and onto a
@@ -20,8 +21,14 @@ class UStaticMeshComponent;
  * spawns the anchors, crates and ropes (and a Player Start if the level has none) as normal
  * level actors, so you can move them around and save them with the map.
  *
- * Layout, in the room's local space (cm): floor top at Z=0 centred on the origin; ledge along
- * the +X wall, its front face at X = RoomSize/2 - LedgeDepth.
+ * Milestone 3 (per-object gravity) closes the room with four walls and a ceiling, so every
+ * surface can be a floor, and adds gravity pads at both sides of every edge of the room (walk
+ * into one and its surface becomes your floor), a crate resting on a wall with its own sideways
+ * gravity, and a rope hanging from the ceiling.
+ *
+ * Layout, in the room's local space (cm): floor top at Z=0 centred on the origin; walls at
+ * X, Y = +-RoomSize/2; ceiling at Z = RoomHeight; ledge along the +X wall, its front face at
+ * X = RoomSize/2 - LedgeDepth.
  */
 UCLASS()
 class THEEVERGARDEN_API AEgTestRoom : public AActor
@@ -39,6 +46,10 @@ public:
 
 	UPROPERTY(EditAnywhere, Category = "Evergarden", meta = (ClampMin = "500.0"))
 	float RoomSize = 2000.f;
+
+	/** Floor to ceiling. */
+	UPROPERTY(EditAnywhere, Category = "Evergarden", meta = (ClampMin = "300.0"))
+	float RoomHeight = 1200.f;
 
 	UPROPERTY(EditAnywhere, Category = "Evergarden", meta = (ClampMin = "50.0"))
 	float LedgeHeight = 400.f;
@@ -60,6 +71,8 @@ public:
 
 private:
 	void BuildMilestone2Props(const FActorSpawnParameters& Params);
+	void BuildMilestone3Props(const FActorSpawnParameters& Params);
+	void TrackSpawned(AActor* Actor);
 	float GetLedgeFrontX() const { return RoomSize * 0.5f - LedgeDepth; }
 
 	UPROPERTY(VisibleAnywhere, Category = "Evergarden")
@@ -73,6 +86,17 @@ private:
 
 	UPROPERTY(VisibleAnywhere, Category = "Evergarden")
 	TObjectPtr<UStaticMeshComponent> TetherPost;
+
+	/** +X, -X, +Y, -Y. */
+	UPROPERTY(VisibleAnywhere, Category = "Evergarden")
+	TArray<TObjectPtr<UStaticMeshComponent>> Walls;
+
+	UPROPERTY(VisibleAnywhere, Category = "Evergarden")
+	TObjectPtr<UStaticMeshComponent> Ceiling;
+
+	/** The ceiling shuts out the sun, so the room brings its own light. */
+	UPROPERTY(VisibleAnywhere, Category = "Evergarden")
+	TObjectPtr<UPointLightComponent> RoomLight;
 
 	/** Actors spawned by BuildTestAnchors, so a rebuild replaces them. */
 	UPROPERTY()

@@ -51,6 +51,10 @@ void UEgInputConfig::Build()
 	ReachRight = MakeAction(this, TEXT("IA_ReachRight"), EInputActionValueType::Boolean);
 	SqueezeLeft  = MakeAction(this, TEXT("IA_SqueezeLeft"), EInputActionValueType::Axis1D);
 	SqueezeRight = MakeAction(this, TEXT("IA_SqueezeRight"), EInputActionValueType::Axis1D);
+	GravityToLookedAtSurface = MakeAction(this, TEXT("IA_GravityToLookedAtSurface"), EInputActionValueType::Boolean);
+	GravityShareWithLookedAt = MakeAction(this, TEXT("IA_GravityShareWithLookedAt"), EInputActionValueType::Boolean);
+	GravityResetMine = MakeAction(this, TEXT("IA_GravityResetMine"), EInputActionValueType::Boolean);
+	GravityResetAll  = MakeAction(this, TEXT("IA_GravityResetAll"), EInputActionValueType::Boolean);
 
 	Mapping = NewObject<UInputMappingContext>(this, TEXT("IMC_Evergarden"), RF_Transient);
 	UInputMappingContext* C = Mapping;
@@ -99,4 +103,14 @@ void UEgInputConfig::Build()
 	C->MapKey(ReachLeft, EKeys::LeftMouseButton);
 	C->MapKey(SqueezeRight, EKeys::E);
 	C->MapKey(SqueezeLeft, EKeys::Q);
+
+	// Gravity test tools: D-pad on the gamepad, G / H / R / T on the keyboard.
+	C->MapKey(GravityToLookedAtSurface, EKeys::Gamepad_DPad_Up);
+	C->MapKey(GravityToLookedAtSurface, EKeys::G);
+	C->MapKey(GravityShareWithLookedAt, EKeys::Gamepad_DPad_Right);
+	C->MapKey(GravityShareWithLookedAt, EKeys::H);
+	C->MapKey(GravityResetMine, EKeys::Gamepad_DPad_Down);
+	C->MapKey(GravityResetMine, EKeys::R);
+	C->MapKey(GravityResetAll, EKeys::Gamepad_DPad_Left);
+	C->MapKey(GravityResetAll, EKeys::T);
 }
