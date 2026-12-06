@@ -122,6 +122,7 @@ void AEgCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompone
 	Input->BindAction(Config->SqueezeLeft, ETriggerEvent::Completed, this, &AEgCharacter::StopSqueezeLeft);
 	Input->BindAction(Config->SqueezeRight, ETriggerEvent::Triggered, this, &AEgCharacter::SqueezeRight);
 	Input->BindAction(Config->SqueezeRight, ETriggerEvent::Completed, this, &AEgCharacter::StopSqueezeRight);
+	Input->BindAction(Config->Tie, ETriggerEvent::Started, this, &AEgCharacter::TieOrUntie);
 }
 
 void AEgCharacter::Move(const FInputActionValue& Value)
@@ -149,6 +150,8 @@ void AEgCharacter::ReachLeft(const FInputActionValue& Value)  { Hands->SetReachI
 void AEgCharacter::ReachRight(const FInputActionValue& Value) { Hands->SetReachInput(EEgHandSide::Right, Value.Get<bool>() ? 1.f : 0.f); }
 void AEgCharacter::SqueezeLeft(const FInputActionValue& Value)  { Hands->SetSqueezeInput(EEgHandSide::Left, Value.Get<float>()); }
 void AEgCharacter::SqueezeRight(const FInputActionValue& Value) { Hands->SetSqueezeInput(EEgHandSide::Right, Value.Get<float>()); }
+
+void AEgCharacter::TieOrUntie() { Hands->TieOrUntie(); }
 
 void AEgCharacter::StopReachLeft()  { Hands->SetReachInput(EEgHandSide::Left, 0.f); }
 void AEgCharacter::StopReachRight() { Hands->SetReachInput(EEgHandSide::Right, 0.f); }

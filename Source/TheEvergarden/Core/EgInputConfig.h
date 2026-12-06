@@ -33,6 +33,7 @@ public:
 	UPROPERTY(Transient) TObjectPtr<UInputAction> ReachRight;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> SqueezeLeft;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> SqueezeRight;
+	UPROPERTY(Transient) TObjectPtr<UInputAction> Tie;
 
 private:
 	void Build();

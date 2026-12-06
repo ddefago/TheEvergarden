@@ -51,6 +51,7 @@ void UEgInputConfig::Build()
 	ReachRight = MakeAction(this, TEXT("IA_ReachRight"), EInputActionValueType::Boolean);
 	SqueezeLeft  = MakeAction(this, TEXT("IA_SqueezeLeft"), EInputActionValueType::Axis1D);
 	SqueezeRight = MakeAction(this, TEXT("IA_SqueezeRight"), EInputActionValueType::Axis1D);
+	Tie        = MakeAction(this, TEXT("IA_Tie"), EInputActionValueType::Boolean);
 
 	Mapping = NewObject<UInputMappingContext>(this, TEXT("IMC_Evergarden"), RF_Transient);
 	UInputMappingContext* C = Mapping;
@@ -99,4 +100,8 @@ void UEgInputConfig::Build()
 	C->MapKey(ReachLeft, EKeys::LeftMouseButton);
 	C->MapKey(SqueezeRight, EKeys::E);
 	C->MapKey(SqueezeLeft, EKeys::Q);
+
+	// Tie / untie a rope end. Stand-in button until Daniel decides how tying should feel.
+	C->MapKey(Tie, EKeys::Gamepad_FaceButton_Top);
+	C->MapKey(Tie, EKeys::F);
 }

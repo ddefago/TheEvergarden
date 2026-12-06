@@ -8,6 +8,7 @@
 
 class UEgHandleComponent;
 class UEgTetherSolver;
+struct FEgRope;
 
 UENUM(BlueprintType)
 enum class EEgHandSide : uint8
@@ -21,7 +22,7 @@ enum class EEgHandState : uint8
 {
 	/** Arm at rest. No constraint. */
 	Idle,
-	/** Reach input held: the hand stretches toward the best handle in view. No constraint. */
+	/** Reach input held: the hand stretches toward the best handle or rope in view. No constraint. */
 	Reaching,
 	/** Closed on a handle: one tether from the shoulder to the handle. */
 	Holding
@@ -55,9 +56,28 @@ struct FEgHand
 	UPROPERTY()
 	TWeakObjectPtr<UEgHandleComponent> Target;
 
+	/** Rope the hand is stretching toward while reaching (INDEX_NONE if none), and where on it. */
+	int32 TargetRopeId = INDEX_NONE;
+	float TargetRopeDistance = 0.f;
+
 	/** Handle the hand is closed on while holding. */
 	UPROPERTY()
 	TWeakObjectPtr<UEgHandleComponent> Held;
+
+	/** Rope the hand holds (INDEX_NONE if none). */
+	int32 HeldRopeId = INDEX_NONE;
+
+	/** Where the hand is on the held rope: distance from the rope's start (cm). */
+	UPROPERTY(BlueprintReadOnly, Category = "Hand")
+	float RopeDistance = 0.f;
+
+	/** Squeezing a rope: the hand is fixed on it. Otherwise the rope runs through the fingers. */
+	UPROPERTY(BlueprintReadOnly, Category = "Hand")
+	bool bRopePinned = false;
+
+	/** Just closed on a rope and still sliding along it to arm's length: -1 toward start, +1 toward end. */
+	int32 RopeReachDirection = 0;
+	bool bRopeReaching = false;
 
 	/** Current tether length (cm) while holding. Squeezing shortens it. */
 	UPROPERTY(BlueprintReadOnly, Category = "Hand")
@@ -72,7 +92,7 @@ struct FEgHand
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FEgHandGripSignature, EEgHandSide, Side, UEgHandleComponent*, Handle);
 
 /**
- * Two independent hands that reach for and grasp UEgHandleComponents.
+ * Two independent hands that reach for and hold handles (UEgHandleComponent) and ropes (AEgRope).
  *
  * Everything the hands can do comes from one rule: a held hand is a max-length tether from the
  * shoulder to the handle (see UEgTetherSolver). This component only decides when a tether exists
@@ -84,6 +104,16 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FEgHandGripSignature, EEgHandSide, 
  *  - Squeeze while holding: the tether shortens toward MinLength (deeper press = shorter). Ease
  *    off and it relaxes back to ArmLength.
  *  - Let go of reach: release.
+ *
+ * Ropes are a continuous handle:
+ *  - Reach goes to the closest point of the rope, then slides along it as far as the arm allows:
+ *    not at all on a loose rope, toward the tied end if one end is tied, and toward where you
+ *    look (preferring the longer side) if both are.
+ *  - Holding without squeezing, the rope runs through the fingers: the hand stays where the arm
+ *    puts it and slides along the rope, until it reaches an end and pulls.
+ *  - Squeezing fixes the hand on the rope (and pulls, like on a handle). Binary for now.
+ *  - TieOrUntie(): a hand holding a rope end ties it to the nearest handle; otherwise the nearest
+ *    tied end in reach is untied.
  */
 UCLASS(ClassGroup = (Evergarden), meta = (BlueprintSpawnableComponent))
 class THEEVERGARDEN_API UEgHandsComponent : public UActorComponent
@@ -103,6 +133,10 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Evergarden|Hands")
 	void ReleaseAll();
+
+	/** Tie a held rope end to the nearest handle, or untie the nearest tied rope end in reach. */
+	UFUNCTION(BlueprintCallable, Category = "Evergarden|Hands")
+	void TieOrUntie();
 
 	// Queries
 
@@ -141,6 +175,33 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Hands", meta = (ClampMin = "1.0", ClampMax = "180.0"))
 	float ReachConeHalfAngle = 70.f;
 
+	/** How close (cm) a reaching hand must get to a rope to close on it. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Hands|Rope", meta = (ClampMin = "1.0"))
+	float RopeGripRadius = 12.f;
+
+	/**
+	 * Extra reach (cm) toward a rope below you, standing in for bending down to pick it up off
+	 * the floor. On closing, the rope is pulled up to arm's length.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Hands|Rope", meta = (ClampMin = "0.0"))
+	float RopeStoopReach = 70.f;
+
+	/** When both rope ends are tied, how much the reach prefers the longer side over where you look (0 = only look). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Hands|Rope", meta = (ClampMin = "0.0"))
+	float RopeLongerSideBias = 0.5f;
+
+	/** How far along the rope (cm) a sliding hand looks for the rope each frame. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Hands|Rope", meta = (ClampMin = "10.0"))
+	float RopeSlideWindow = 60.f;
+
+	/** A hand within this distance (cm) of a rope end counts as holding the end, for tying. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Hands|Rope", meta = (ClampMin = "0.0"))
+	float TieEndTolerance = 30.f;
+
+	/** How far (cm) from the hand a handle can be to tie a rope end to it. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Hands|Rope", meta = (ClampMin = "1.0"))
+	float TieReach = 50.f;
+
 	/** Shoulder positions relative to the actor (X forward, Y right, Z up). Left uses -Y. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Hands")
 	FVector RightShoulderOffset = FVector(0.f, 22.f, 55.f);
@@ -176,9 +237,25 @@ private:
 	FVector GetAimDirection() const;
 	USceneComponent* GetBody() const;
 
+	/** Something a hand could close on: a handle, or a point on a rope. */
+	struct FGripTarget
+	{
+		UEgHandleComponent* Handle = nullptr;
+		int32 RopeId = INDEX_NONE;
+		float RopeDistance = 0.f;
+		FVector Location = FVector::ZeroVector;
+		float Radius = 0.f;
+		float MaxReach = 0.f;
+		bool IsSet() const { return Handle || RopeId != INDEX_NONE; }
+	};
+
 	void TickHand(FEgHand& Hand, float DeltaTime);
-	UEgHandleComponent* FindBestHandle(const FEgHand& Hand) const;
+	bool TickRopeHold(FEgHand& Hand, float DeltaTime);
+	float GetSqueezeAmount(const FEgHand& Hand) const;
+	FGripTarget FindBestGrip(const FEgHand& Hand) const;
 	void Grab(FEgHand& Hand, UEgHandleComponent* Handle);
+	void GrabRope(FEgHand& Hand, int32 RopeId, float RopeDistance);
+	int32 ChooseRopeReachDirection(const FEgRope& Rope, float RopeDistance) const;
 	void Release(FEgHand& Hand);
 	void DrawDebugHand(const FEgHand& Hand) const;
 
