@@ -7,6 +7,10 @@ public class TheEvergarden : ModuleRules
 	public TheEvergarden(ReadOnlyTargetRules Target) : base(Target)
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
+
+		// Code lives in subfolders (Character/, Hands/, Tether/, ...) and is included as
+		// "Hands/EgHandsComponent.h", so the module's own folder must be an include root.
+		PublicIncludePaths.Add(ModuleDirectory);
 	
 		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore", "EnhancedInput" });
 
