@@ -76,7 +76,7 @@ enum class EEgRopeEnd : uint8
  * length, so a hand's place on the rope doesn't drift when the rope sags.
  */
 USTRUCT()
-struct FEgRope
+struct FEgRopeState
 {
 	GENERATED_BODY()
 
@@ -189,8 +189,8 @@ public:
 	 */
 	int32 CreateRope(AActor* Owner, const TArray<FVector>& Path, float Length, float ParticleSpacing, float Radius);
 	void DestroyRope(int32 RopeId);
-	const FEgRope* FindRope(int32 RopeId) const { return Ropes.Find(RopeId); }
-	const TMap<int32, FEgRope>& GetRopes() const { return Ropes; }
+	const FEgRopeState* FindRope(int32 RopeId) const { return Ropes.Find(RopeId); }
+	const TMap<int32, FEgRopeState>& GetRopes() const { return Ropes; }
 
 	/** Tie a rope end to a handle (nullptr unties). The end snaps to the handle. */
 	void TieRope(int32 RopeId, EEgRopeEnd End, UEgHandleComponent* Handle);
@@ -217,12 +217,12 @@ private:
 	};
 
 	void PruneInvalid();
-	void SolveRope(FEgRope& Rope, int32 RopeId, float DeltaTime, const TArray<FEgLightGrip>& Grips, const TOptional<FVector>* TiePositions) const;
+	void SolveRope(FEgRopeState& Rope, int32 RopeId, float DeltaTime, const TArray<FEgLightGrip>& Grips, const TOptional<FVector>* TiePositions) const;
 	void DrawDebug() const;
 
 	TArray<TWeakObjectPtr<UEgHandleComponent>> Handles;
 	TMap<int32, FEgTether> Tethers;
-	TMap<int32, FEgRope> Ropes;
+	TMap<int32, FEgRopeState> Ropes;
 	TMap<const USceneComponent*, FBodyResult> BodyResults;
 
 	int32 NextTetherId = 1;

@@ -227,7 +227,7 @@ void UEgHandsComponent::TickHand(FEgHand& Hand, float DeltaTime)
 bool UEgHandsComponent::TickRopeHold(FEgHand& Hand, float DeltaTime)
 {
 	UEgTetherSolver* S = Solver.Get();
-	const FEgRope* Rope = S ? S->FindRope(Hand.HeldRopeId) : nullptr;
+	const FEgRopeState* Rope = S ? S->FindRope(Hand.HeldRopeId) : nullptr;
 	if (!Rope || Hand.ReachInput < 0.5f || !S->FindTether(Hand.TetherId))
 	{
 		return false;
@@ -359,9 +359,9 @@ UEgHandsComponent::FGripTarget UEgHandsComponent::FindBestGrip(const FEgHand& Ha
 
 	// Ropes: the closest point of each rope. A rope below you can be reached a bit further,
 	// standing in for bending down to pick it up.
-	for (const TPair<int32, FEgRope>& Pair : S->GetRopes())
+	for (const TPair<int32, FEgRopeState>& Pair : S->GetRopes())
 	{
-		const FEgRope& Rope = Pair.Value;
+		const FEgRopeState& Rope = Pair.Value;
 		if (Rope.Particles.Num() < 2)
 		{
 			continue;
@@ -412,7 +412,7 @@ void UEgHandsComponent::GrabRope(FEgHand& Hand, int32 RopeId, float RopeDistance
 {
 	UEgTetherSolver* S = Solver.Get();
 	USceneComponent* Body = GetBody();
-	const FEgRope* Rope = S ? S->FindRope(RopeId) : nullptr;
+	const FEgRopeState* Rope = S ? S->FindRope(RopeId) : nullptr;
 	if (!Rope || !Body)
 	{
 		return;
@@ -440,7 +440,7 @@ void UEgHandsComponent::GrabRope(FEgHand& Hand, int32 RopeId, float RopeDistance
 	OnGrip.Broadcast(Hand.Side, nullptr);
 }
 
-int32 UEgHandsComponent::ChooseRopeReachDirection(const FEgRope& Rope, float RopeDistance) const
+int32 UEgHandsComponent::ChooseRopeReachDirection(const FEgRopeState& Rope, float RopeDistance) const
 {
 	const bool bStartTied = Rope.IsTied(EEgRopeEnd::Start);
 	const bool bEndTied = Rope.IsTied(EEgRopeEnd::End);
@@ -498,7 +498,7 @@ void UEgHandsComponent::UpdateTieGesture()
 	{
 		const FEgHand& HandleHand = GetOtherHand(RopeHand->Side);
 		UEgHandleComponent* Handle = HandleHand.Held.Get();
-		const FEgRope* Rope = S->FindRope(RopeHand->HeldRopeId);
+		const FEgRopeState* Rope = S->FindRope(RopeHand->HeldRopeId);
 		if (!Rope || !Handle)
 		{
 			continue;
@@ -593,7 +593,7 @@ void UEgHandsComponent::DrawDebugHand(const FEgHand& Hand) const
 	}
 	else if (const UEgTetherSolver* S = Solver.Get())
 	{
-		if (const FEgRope* Rope = S->FindRope(Hand.TargetRopeId))
+		if (const FEgRopeState* Rope = S->FindRope(Hand.TargetRopeId))
 		{
 			DrawDebugSphere(World, Rope->GetPoint(Hand.TargetRopeDistance), RopeGripRadius, 8, FColor::Yellow, false, -1.f, SDPG_Foreground, 1.f);
 		}

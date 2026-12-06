@@ -54,7 +54,7 @@ FVector FEgTether::GetBodyPoint() const
 	return B ? B->GetComponentTransform().TransformPosition(BodyLocalOffset) : FVector::ZeroVector;
 }
 
-FVector FEgRope::GetPoint(float Distance) const
+FVector FEgRopeState::GetPoint(float Distance) const
 {
 	const int32 Num = Particles.Num();
 	if (Num == 0)
@@ -72,7 +72,7 @@ FVector FEgRope::GetPoint(float Distance) const
 	return FMath::Lerp(Particles[I].Position, Particles[I + 1].Position, T);
 }
 
-float FEgRope::FindNearestDistance(const FVector& Point, float AroundDistance, float Window) const
+float FEgRopeState::FindNearestDistance(const FVector& Point, float AroundDistance, float Window) const
 {
 	const int32 Num = Particles.Num();
 	if (Num < 2 || SegmentLength <= UE_KINDA_SMALL_NUMBER)
@@ -187,7 +187,7 @@ int32 UEgTetherSolver::AddTether(USceneComponent* Body, const FVector& BodyLocal
 
 int32 UEgTetherSolver::AddRopeTether(USceneComponent* Body, const FVector& BodyLocalOffset, int32 RopeId, float RopeDistance, float MaxLength)
 {
-	const FEgRope* Rope = Ropes.Find(RopeId);
+	const FEgRopeState* Rope = Ropes.Find(RopeId);
 	if (!Body || !Rope)
 	{
 		return INDEX_NONE;
@@ -221,7 +221,7 @@ void UEgTetherSolver::SetMaxLength(int32 TetherId, float MaxLength)
 void UEgTetherSolver::SetRopeGrip(int32 TetherId, float RopeDistance, bool bPinned)
 {
 	FEgTether* Tether = Tethers.Find(TetherId);
-	const FEgRope* Rope = Tether ? Ropes.Find(Tether->RopeId) : nullptr;
+	const FEgRopeState* Rope = Tether ? Ropes.Find(Tether->RopeId) : nullptr;
 	if (Rope)
 	{
 		Tether->RopeDistance = FMath::Clamp(RopeDistance, 0.f, Rope->Length);
@@ -234,7 +234,7 @@ void UEgTetherSolver::SetRopeGrip(int32 TetherId, float RopeDistance, bool bPinn
 
 int32 UEgTetherSolver::CreateRope(AActor* Owner, const TArray<FVector>& Path, float Length, float ParticleSpacing, float Radius)
 {
-	FEgRope Rope;
+	FEgRopeState Rope;
 	Rope.Owner = Owner;
 	Rope.Length = FMath::Max(Length, 10.f);
 	Rope.Radius = FMath::Max(Radius, 0.5f);
@@ -317,7 +317,7 @@ void UEgTetherSolver::DestroyRope(int32 RopeId)
 
 void UEgTetherSolver::TieRope(int32 RopeId, EEgRopeEnd End, UEgHandleComponent* Handle)
 {
-	FEgRope* Rope = Ropes.Find(RopeId);
+	FEgRopeState* Rope = Ropes.Find(RopeId);
 	if (!Rope || Rope->Particles.Num() == 0)
 	{
 		return;
@@ -534,9 +534,9 @@ void UEgTetherSolver::Step(float DeltaTime)
 		const USceneComponent* Holder = nullptr;
 	};
 
-	for (const TPair<int32, FEgRope>& RopePair : Ropes)
+	for (const TPair<int32, FEgRopeState>& RopePair : Ropes)
 	{
-		const FEgRope& Rope = RopePair.Value;
+		const FEgRopeState& Rope = RopePair.Value;
 		TArray<FLoadPoint, TInlineAllocator<6>> Loads;
 
 		for (const EEgRopeEnd End : { EEgRopeEnd::Start, EEgRopeEnd::End })
@@ -664,9 +664,9 @@ void UEgTetherSolver::Step(float DeltaTime)
 
 	// ---- Light layer: rope particles -----------------------------------------------------------
 
-	for (TPair<int32, FEgRope>& RopePair : Ropes)
+	for (TPair<int32, FEgRopeState>& RopePair : Ropes)
 	{
-		FEgRope& Rope = RopePair.Value;
+		FEgRopeState& Rope = RopePair.Value;
 
 		TOptional<FVector> TiePositions[2];
 		for (const EEgRopeEnd End : { EEgRopeEnd::Start, EEgRopeEnd::End })
@@ -696,7 +696,7 @@ void UEgTetherSolver::Step(float DeltaTime)
 	}
 }
 
-void UEgTetherSolver::SolveRope(FEgRope& Rope, int32 RopeId, float DeltaTime, const TArray<FEgLightGrip>& Grips, const TOptional<FVector>* TiePositions) const
+void UEgTetherSolver::SolveRope(FEgRopeState& Rope, int32 RopeId, float DeltaTime, const TArray<FEgLightGrip>& Grips, const TOptional<FVector>* TiePositions) const
 {
 	using namespace EgSolver;
 
@@ -904,7 +904,7 @@ void UEgTetherSolver::DrawDebug() const
 		{
 			B = Handle->GetGripLocation();
 		}
-		else if (const FEgRope* Rope = Ropes.Find(Tether.RopeId))
+		else if (const FEgRopeState* Rope = Ropes.Find(Tether.RopeId))
 		{
 			B = Rope->GetPoint(Tether.RopeDistance);
 		}
@@ -931,7 +931,7 @@ void UEgTetherSolver::DrawDebug() const
 			}
 		}
 
-		for (const TPair<int32, FEgRope>& Pair : Ropes)
+		for (const TPair<int32, FEgRopeState>& Pair : Ropes)
 		{
 			for (const FEgRopeParticle& Particle : Pair.Value.Particles)
 			{

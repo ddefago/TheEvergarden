@@ -135,7 +135,7 @@ void AEgRope::Tick(float DeltaSeconds)
 	Super::Tick(DeltaSeconds);
 
 	const UEgTetherSolver* Solver = UEgTetherSolver::Get(this);
-	const FEgRope* Rope = Solver ? Solver->FindRope(RopeId) : nullptr;
+	const FEgRopeState* Rope = Solver ? Solver->FindRope(RopeId) : nullptr;
 	if (!Rope)
 	{
 		return;
