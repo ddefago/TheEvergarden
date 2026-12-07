@@ -46,6 +46,9 @@ token) on top of the frame. A **closed** one is filled with a grey panel and has
 | **Ceiling** | Annex floor | Hanging upside down from the annex ceiling | Closed |
 | **Shortcut** | Annex floor | Main room, on top of the ledge | Closed |
 
+There's also a new rope tied to a ring on the main room floor, a few steps to the right of the
+Main doorway, lying on the floor toward the middle of the room.
+
 So there are 4 doorways and 2 tokens. In the annex, the four floor doorways stand around the
 middle of the room, all facing the middle.
 
@@ -104,7 +107,7 @@ Red text says why something was refused.
 1. Stand in a doorway (half-way through) and press Y/F on it. **Expect:** "Something is
    standing in the doorway."
 2. Hold the knob of a doorway (R1) and walk backwards through that same doorway, still holding.
-   Then try to close it. **Expect:** "Something is held through this doorway. Let go first."
+   Then try to close it. **Expect:** "A rope or a hold runs through this doorway. Clear it first."
 
 ### 5. Holding things through a doorway
 1. Hold an open doorway's knob (R1) and walk through it, keep holding. **Expect:** you get to
@@ -117,15 +120,39 @@ Red text says why something was refused.
 3. Push a crate through a doorway on its own. **Expect:** it comes out the other side, turned
    with the doorway, and falls toward its new down.
 
-### 6. Ropes (not supported yet)
-1. Carry a rope to a doorway, or walk through holding one. **Expect:** ropes stop at the
-   opening like at a glass pane, and a hand holding a rope lets go when you go through. A crate
-   with a rope tied to it doesn't go through either.
+### 6. Ropes through doorways
+Use the new rope by the Main doorway (tied to a floor ring).
+1. Pick up its free end (R1) and walk through Main into the annex, holding it. **Expect:** your
+   hand keeps holding. The rope runs out of the doorway behind you, and looking back through the
+   doorway you see it continue on the main room floor to its ring. No gap, no jump at the opening.
+2. Keep walking away in the annex until the rope goes tight. **Expect:** it stops you at the
+   rope's length measured through the doorway, as if the doorway weren't there.
+3. Try to close Main (Y/F) with the rope through it. **Expect:** "A rope or a hold runs
+   through this doorway. Clear it first." and it stays open, even after you let go of the rope
+   (the rope itself is through it).
+4. Drop the end in the annex, go back through, and pull the rope back from the main room side
+   (grab it near the ring and walk away). **Expect:** the rope slides back out of the doorway
+   and comes home whole.
+5. Tie the free end to the annex crate (rope end in one hand, crate handle in the other, squeeze
+   both). Go back to the main room and pull the rope. **Expect:** the crate is hauled through the
+   doorway and comes out on your side.
+6. Carry the rope through the **Wall** doorway too. **Expect:** the part past the second doorway
+   falls toward the wall (each piece of rope keeps the down of the side it's on).
+7. Climb: from the annex, hold the rope where it comes out of the doorway and pull yourself
+   toward it. **Expect:** you're pulled toward the doorway, like toward a ring.
 
 ## Known gaps and open questions
 
-- **Ropes don't go through doorways yet.** That needs the rope solver to run "through" a
-  doorway, and I want the rope fixes from the other thread to settle first. It's the next step.
+- **Ropes through doorways, first pass.** Things to watch for:
+  - Rope wrapping around corners is switched off for any length of rope that runs through a
+    doorway: there the length is measured straight (through the doorway). A rope pulled tight
+    around a corner *and* through a doorway may feel slightly too long.
+  - The rope only bumps into itself where both pieces are on the same side of the doorways
+    they've passed. Two loops of the same rope meeting from different doorways can pass through
+    each other.
+  - A rope edge-on against a doorway's frame may show a small kink right at the opening.
+  - If the rope looks "doubled" or flickers at a doorway, tell me which doorway and what you were
+    doing; turn on the debug lines (same key as before) and send a screenshot.
 - **A doorway seen through another doorway** shows a slightly wrong (stale) picture. This is
   the recursion question still open from the design.
 - **Brightness through a doorway** may not match the room exactly (exposure). If it looks off,

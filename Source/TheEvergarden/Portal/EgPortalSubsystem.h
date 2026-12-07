@@ -28,8 +28,8 @@ class AEgPortalGhost;
  * another to put it there. There are more doorways than tokens, so opening one means closing
  * another.
  *
- * Not yet: ropes don't go through doorways (they stop at the opening like at a glass pane, and
- * a hand holding a rope lets go when you cross), and things tied to a rope don't cross.
+ * Ropes go through doorways too: each rope piece crosses on its own, and the solver keeps the
+ * rope's links measured through the doorway. A doorway with a rope through it can't close.
  */
 UCLASS()
 class THEEVERGARDEN_API UEgPortalSubsystem : public UTickableWorldSubsystem

@@ -4,6 +4,7 @@
 #include "Tether/EgHandleComponent.h"
 #include "Gravity/EgGravityComponent.h"
 #include "Portal/EgPortal.h"
+#include "Portal/EgPortalSubsystem.h"
 #include "Components/PrimitiveComponent.h"
 #include "Components/SceneComponent.h"
 #include "GameFramework/Character.h"
@@ -180,7 +181,9 @@ FVector FEgRopeState::GetPoint(float Distance) const
 	const float F = FMath::Clamp(Distance, 0.f, Length) / SegmentLength;
 	const int32 I = FMath::Clamp(FMath::FloorToInt(F), 0, Num - 2);
 	const float T = FMath::Clamp(F - I, 0.f, 1.f);
-	return FMath::Lerp(Particles[I].Position, Particles[I + 1].Position, T);
+	// Both ends of the segment on particle I's side of any doorway between them.
+	const FVector B = HasPortals() ? GetSegmentBToA(I).TransformPosition(Particles[I + 1].Position) : Particles[I + 1].Position;
+	return FMath::Lerp(Particles[I].Position, B, T);
 }
 
 float FEgRopeState::FindNearestDistance(const FVector& Point, float AroundDistance, float Window) const
@@ -204,7 +207,8 @@ float FEgRopeState::FindNearestDistance(const FVector& Point, float AroundDistan
 	for (int32 I = First; I <= Last; ++I)
 	{
 		const FVector A = Particles[I].Position;
-		const FVector AB = Particles[I + 1].Position - A;
+		const FVector B = HasPortals() ? GetSegmentBToA(I).TransformPosition(Particles[I + 1].Position) : Particles[I + 1].Position;
+		const FVector AB = B - A;
 		const float LenSq = AB.SizeSquared();
 		const float T = LenSq > UE_KINDA_SMALL_NUMBER ? FMath::Clamp(FVector::DotProduct(Point - A, AB) / LenSq, 0.f, 1.f) : 0.f;
 		const float DistSq = FVector::DistSquared(Point, A + AB * T);
@@ -215,6 +219,145 @@ float FEgRopeState::FindNearestDistance(const FVector& Point, float AroundDistan
 		}
 	}
 	return FMath::Clamp(BestS, 0.f, Length);
+}
+
+float FEgRopeState::FindNearestDistanceInRopeSpace(const FVector& RootPoint, float AroundDistance, float Window) const
+{
+	const int32 Num = Particles.Num();
+	if (Num < 2 || SegmentLength <= UE_KINDA_SMALL_NUMBER)
+	{
+		return 0.f;
+	}
+
+	int32 First = 0;
+	int32 Last = Num - 2;
+	if (Window > 0.f)
+	{
+		First = FMath::Clamp(FMath::FloorToInt((AroundDistance - Window) / SegmentLength), 0, Num - 2);
+		Last = FMath::Clamp(FMath::FloorToInt((AroundDistance + Window) / SegmentLength), 0, Num - 2);
+	}
+
+	float BestDistSq = TNumericLimits<float>::Max();
+	float BestS = AroundDistance;
+	for (int32 I = First; I <= Last; ++I)
+	{
+		const FVector A = GetParticleToRoot(I).TransformPosition(Particles[I].Position);
+		const FVector B = GetParticleToRoot(I + 1).TransformPosition(Particles[I + 1].Position);
+		const FVector AB = B - A;
+		const float LenSq = AB.SizeSquared();
+		const float T = LenSq > UE_KINDA_SMALL_NUMBER ? FMath::Clamp(FVector::DotProduct(RootPoint - A, AB) / LenSq, 0.f, 1.f) : 0.f;
+		const float DistSq = FVector::DistSquared(RootPoint, A + AB * T);
+		if (DistSq < BestDistSq)
+		{
+			BestDistSq = DistSq;
+			BestS = (I + T) * SegmentLength;
+		}
+	}
+	return FMath::Clamp(BestS, 0.f, Length);
+}
+
+FTransform FEgRopeState::GetSegmentBToA(int32 I) const
+{
+	if (!HasPortals() || !ParticleToRoot.IsValidIndex(I + 1))
+	{
+		return FTransform::Identity;
+	}
+	// (X * Y applies X first): from I+1's side to the root, then from the root to I's side.
+	return ParticleToRoot[I + 1] * ParticleToRoot[I].Inverse();
+}
+
+int32 FEgRopeState::GetSpaceIndex(float Distance) const
+{
+	const int32 Num = Particles.Num();
+	if (Num < 2 || SegmentLength <= UE_KINDA_SMALL_NUMBER)
+	{
+		return 0;
+	}
+	return FMath::Clamp(FMath::FloorToInt(FMath::Clamp(Distance, 0.f, Length) / SegmentLength), 0, Num - 2);
+}
+
+void FEgRopeState::OnParticleCrossed(int32 I, AEgPortal* Portal)
+{
+	if (!Portal || !Particles.IsValidIndex(I) || !Portal->GetPartner())
+	{
+		return;
+	}
+
+	const FTransform T = Portal->GetTransformToPartner();
+	FEgRopeParticle& Particle = Particles[I];
+	Particle.Position = T.TransformPosition(Particle.Position);
+	Particle.PrevPosition = T.TransformPosition(Particle.PrevPosition);
+	Particle.Gravity = T.TransformVectorNoScale(Particle.Gravity);
+
+	const int32 NumSegments = Particles.Num() - 1;
+	if (SegmentPaths.Num() != NumSegments)
+	{
+		SegmentPaths.SetNum(NumSegments);
+	}
+	if (I > 0)
+	{
+		SegmentPaths[I - 1].OnBCrossed(Portal);
+	}
+	if (I < NumSegments)
+	{
+		SegmentPaths[I].OnACrossed(Portal);
+	}
+	RebuildPortalTransforms();
+}
+
+void FEgRopeState::RebuildPortalTransforms()
+{
+	bool bAny = false;
+	for (const FEgPortalPath& Path : SegmentPaths)
+	{
+		bAny |= !Path.IsEmpty();
+	}
+	if (!bAny)
+	{
+		SegmentPaths.Reset();
+		ParticleToRoot.Reset();
+		return;
+	}
+
+	const int32 Num = Particles.Num();
+	ParticleToRoot.SetNum(Num);
+	ParticleToRoot[0] = FTransform::Identity;
+	for (int32 I = 0; I + 1 < Num; ++I)
+	{
+		// From I+1's side back to I's side, then on to the root.
+		const FTransform BToA = SegmentPaths.IsValidIndex(I) ? SegmentPaths[I].GetBToA() : FTransform::Identity;
+		ParticleToRoot[I + 1] = BToA * ParticleToRoot[I];
+	}
+}
+
+bool FEgRopeState::UsesPortal(const AEgPortal* Portal) const
+{
+	for (const FEgPortalPath& Path : SegmentPaths)
+	{
+		if (Path.Uses(Portal))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+bool FEgRopeState::HasPortalsBetween(float From, float To) const
+{
+	if (!HasPortals() || SegmentLength <= UE_KINDA_SMALL_NUMBER)
+	{
+		return false;
+	}
+	const int32 A = FMath::Clamp(FMath::FloorToInt(FMath::Min(From, To) / SegmentLength) - 1, 0, SegmentPaths.Num() - 1);
+	const int32 B = FMath::Clamp(FMath::CeilToInt(FMath::Max(From, To) / SegmentLength), 0, SegmentPaths.Num() - 1);
+	for (int32 I = A; I <= B; ++I)
+	{
+		if (!SegmentPaths[I].IsEmpty())
+		{
+			return true;
+		}
+	}
+	return false;
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -335,7 +478,34 @@ void UEgTetherSolver::SetRopeGrip(int32 TetherId, float RopeDistance, bool bPinn
 	const FEgRopeState* Rope = Tether ? Ropes.Find(Tether->RopeId) : nullptr;
 	if (Rope)
 	{
-		Tether->RopeDistance = FMath::Clamp(RopeDistance, 0.f, Rope->Length);
+		const float NewDistance = FMath::Clamp(RopeDistance, 0.f, Rope->Length);
+
+		// Sliding along the rope over a doorway: the held point is now on the far side of it.
+		if (Rope->HasPortals())
+		{
+			const int32 From = Rope->GetSpaceIndex(Tether->RopeDistance);
+			const int32 To = Rope->GetSpaceIndex(NewDistance);
+			for (int32 K = From; K < To; ++K)
+			{
+				for (const TWeakObjectPtr<AEgPortal>& Entry : Rope->SegmentPaths[K].Entries)
+				{
+					Tether->PortalPath.OnBCrossed(Entry.Get());
+				}
+			}
+			for (int32 K = From - 1; K >= To; --K)
+			{
+				const auto& Entries = Rope->SegmentPaths[K].Entries;
+				for (int32 E = Entries.Num() - 1; E >= 0; --E)
+				{
+					if (AEgPortal* Entered = Entries[E].Get())
+					{
+						Tether->PortalPath.OnBCrossed(Entered->GetPartner());
+					}
+				}
+			}
+		}
+
+		Tether->RopeDistance = NewDistance;
 		Tether->bRopePinned = bPinned;
 	}
 }
@@ -377,9 +547,10 @@ void UEgTetherSolver::SetRopeGravity(int32 RopeId, const FVector& Gravity)
 {
 	if (FEgRopeState* Rope = Ropes.Find(RopeId))
 	{
-		for (FEgRopeParticle& Particle : Rope->Particles)
+		// The rope's down is given on particle 0's side; past a doorway it turns with the doorway.
+		for (int32 I = 0; I < Rope->Particles.Num(); ++I)
 		{
-			Particle.Gravity = Gravity;
+			Rope->Particles[I].Gravity = Rope->GetParticleToRoot(I).InverseTransformVectorNoScale(Gravity);
 		}
 		Rope->QuietFrames = 0; // a sleeping rope must notice its new down
 	}
@@ -679,6 +850,9 @@ void UEgTetherSolver::Step(float DeltaTime)
 		FPoint Point;
 		float Reach = 0.f;
 		const USceneComponent* Holder = nullptr;
+
+		/** Carries this holder's position to rope space (particle 0's side of any doorway). */
+		FTransform ToRoot = FTransform::Identity;
 	};
 
 	const bool bWrap = CVarEgRopeWrap.GetValueOnGameThread() != 0;
@@ -710,13 +884,20 @@ void UEgTetherSolver::Step(float DeltaTime)
 		// A link between whatever holds the rope at distance From (A) and at distance To (B).
 		// The rope between them may bend around corners; the link then follows the bends, so
 		// pulling a rope over a ledge or around a pillar measures it the way it actually runs.
-		auto AddRopeLink = [&](const FPoint& A, const FPoint& B, float MaxLength, float From, float To)
+		// Through a doorway, the link is measured straight through it (no corner wrapping yet).
+		auto AddRopeLink = [&](const FPoint& A, const FPoint& B, float MaxLength, float From, float To, const FTransform& AToRoot, const FTransform& BToRoot)
 		{
 			FLink Link;
 			Link.A = A;
 			Link.B = B;
 			Link.MaxLength = MaxLength;
-			if (bWrap)
+			const bool bThroughDoorway = Rope.HasPortalsBetween(From, To) || !AToRoot.Equals(BToRoot, 0.01f);
+			if (bThroughDoorway)
+			{
+				Link.BToA = BToRoot * AToRoot.Inverse();
+				Link.bThroughPortal = true;
+			}
+			else if (bWrap)
 			{
 				FindWrapPivots(Rope, From, To, WrapParams, Pivots);
 				for (const FEgWrapPivot& Pivot : Pivots)
@@ -727,6 +908,12 @@ void UEgTetherSolver::Step(float DeltaTime)
 			Links.Add(MoveTemp(Link));
 		};
 
+		// A hand's shoulder, carried to the side of the rope point it holds, then to rope space.
+		auto HandToRoot = [&Rope](const FEgTether& Tether)
+		{
+			return Tether.PortalPath.GetAToB() * Rope.GetParticleToRoot(Rope.GetSpaceIndex(Tether.RopeDistance));
+		};
+
 		for (const EEgRopeEnd End : { EEgRopeEnd::Start, EEgRopeEnd::End })
 		{
 			if (UEgHandleComponent* Tie = Rope.GetTie(End))
@@ -734,6 +921,7 @@ void UEgTetherSolver::Step(float DeltaTime)
 				FLoadPoint Load;
 				Load.Distance = Rope.GetEndDistance(End);
 				Load.Point = MakePoint(Tie, Tie->GetGripLocation());
+				Load.ToRoot = Rope.GetParticleToRoot(End == EEgRopeEnd::Start ? 0 : Rope.Particles.Num() - 1);
 				Loads.Add(Load);
 			}
 		}
@@ -753,6 +941,7 @@ void UEgTetherSolver::Step(float DeltaTime)
 				Load.Point = MakePoint(Tether.Body.Get(), Tether.GetBodyPoint());
 				Load.Reach = Tether.MaxLength;
 				Load.Holder = Tether.Body.Get();
+				Load.ToRoot = HandToRoot(Tether);
 				Loads.Add(Load);
 			}
 		}
@@ -767,7 +956,7 @@ void UEgTetherSolver::Step(float DeltaTime)
 			{
 				continue; // both hands of the same body: the rope between them pulls on nothing
 			}
-			AddRopeLink(A.Point, B.Point, A.Reach + B.Reach + (B.Distance - A.Distance), A.Distance, B.Distance);
+			AddRopeLink(A.Point, B.Point, A.Reach + B.Reach + (B.Distance - A.Distance), A.Distance, B.Distance, A.ToRoot, B.ToRoot);
 		}
 
 		// Hands letting the rope run through their fingers. The rope can slide until the hand
@@ -806,17 +995,18 @@ void UEgTetherSolver::Step(float DeltaTime)
 			}
 
 			const FPoint Shoulder = MakePoint(Tether.Body.Get(), Tether.GetBodyPoint());
+			const FTransform ShoulderToRoot = HandToRoot(Tether);
 			if (Below)
 			{
 				// Rope can run out toward the end (or toward the next holder above).
 				// It bends around whatever the rope between the holder and the hand bends around.
 				const float Free = (Above ? Above->Distance : Rope.Length) - Below->Distance;
-				AddRopeLink(Below->Point, Shoulder, Below->Reach + Tether.MaxLength + Free, Below->Distance, S);
+				AddRopeLink(Below->Point, Shoulder, Below->Reach + Tether.MaxLength + Free, Below->Distance, S, Below->ToRoot, ShoulderToRoot);
 			}
 			if (Above)
 			{
 				const float Free = Above->Distance - (Below ? Below->Distance : 0.f);
-				AddRopeLink(Shoulder, Above->Point, Above->Reach + Tether.MaxLength + Free, S, Above->Distance);
+				AddRopeLink(Shoulder, Above->Point, Above->Reach + Tether.MaxLength + Free, S, Above->Distance, ShoulderToRoot, Above->ToRoot);
 			}
 		}
 	}
@@ -997,6 +1187,7 @@ void UEgTetherSolver::Step(float DeltaTime)
 				Grip.Distance = Tether.RopeDistance;
 				Grip.Anchor = PointPosition(MakePoint(Tether.Body.Get(), Tether.GetBodyPoint()));
 				Grip.MaxLength = Tether.MaxLength;
+				Grip.AnchorToRopePoint = Tether.PortalPath.GetAToB();
 				Grips.Add(Grip);
 			}
 		}
@@ -1018,11 +1209,36 @@ void UEgTetherSolver::Step(float DeltaTime)
 			Rope.QuietFrames = 0;
 		}
 
-		SolveRope(Rope, RopePair.Key, Dt, Grips, TiePositions);
+		TArray<TPair<int32, AEgPortal*>> Crossings;
+		SolveRope(Rope, RopePair.Key, Dt, Grips, TiePositions, Crossings);
+		for (const TPair<int32, AEgPortal*>& Crossing : Crossings)
+		{
+			CrossRopeParticle(RopePair.Key, Crossing.Key, Crossing.Value);
+		}
 	}
 }
 
-void UEgTetherSolver::SolveRope(FEgRopeState& Rope, int32 RopeId, float DeltaTime, const TArray<FEgLightGrip>& Grips, const TOptional<FVector>* TiePositions) const
+void UEgTetherSolver::CrossRopeParticle(int32 RopeId, int32 ParticleIndex, AEgPortal* Portal)
+{
+	FEgRopeState* Rope = Ropes.Find(RopeId);
+	if (!Rope || !Portal)
+	{
+		return;
+	}
+	Rope->OnParticleCrossed(ParticleIndex, Portal);
+
+	// A hand holding the segment that starts at this particle now holds it on the far side.
+	for (TPair<int32, FEgTether>& Pair : Tethers)
+	{
+		FEgTether& Tether = Pair.Value;
+		if (Tether.RopeId == RopeId && Rope->GetSpaceIndex(Tether.RopeDistance) == ParticleIndex)
+		{
+			Tether.PortalPath.OnBCrossed(Portal);
+		}
+	}
+}
+
+void UEgTetherSolver::SolveRope(FEgRopeState& Rope, int32 RopeId, float DeltaTime, const TArray<FEgLightGrip>& InGrips, const TOptional<FVector>* InTiePositions, TArray<TPair<int32, AEgPortal*>>& OutCrossings) const
 {
 	using namespace EgSolver;
 	using namespace EgGeometry;
@@ -1041,7 +1257,7 @@ void UEgTetherSolver::SolveRope(FEgRopeState& Rope, int32 RopeId, float DeltaTim
 	const float Radius = Rope.Radius;
 	auto InvMass = [&](int32 I) -> float
 	{
-		return (I == 0 && TiePositions[0].IsSet()) || (I == Last && TiePositions[1].IsSet()) ? 0.f : 1.f;
+		return (I == 0 && InTiePositions[0].IsSet()) || (I == Last && InTiePositions[1].IsSet()) ? 0.f : 1.f;
 	};
 
 	FCollisionObjectQueryParams ObjectParams;
@@ -1073,6 +1289,62 @@ void UEgTetherSolver::SolveRope(FEgRopeState& Rope, int32 RopeId, float DeltaTim
 	{
 		FrameStart[I] = P[I].Position;
 	}
+
+	// ---- Rope space -----------------------------------------------------------------------------
+	// A rope running through a doorway is solved as one unbroken chain on particle 0's side
+	// ("rope space"): every particle, tie and hand is carried there first, and back afterwards.
+	// Collision is still checked where each particle really is (see Sweep below).
+	const bool bPortals = Rope.HasPortals();
+	const TArray<FTransform> ToRoot = bPortals ? Rope.ParticleToRoot : TArray<FTransform>();
+	if (bPortals)
+	{
+		for (int32 I = 0; I < Num; ++I)
+		{
+			P[I].Position = ToRoot[I].TransformPosition(P[I].Position);
+			P[I].PrevPosition = ToRoot[I].TransformPosition(P[I].PrevPosition);
+			P[I].Gravity = ToRoot[I].TransformVectorNoScale(P[I].Gravity);
+		}
+	}
+
+	TOptional<FVector> TiePositions[2] = { InTiePositions[0], InTiePositions[1] };
+	if (bPortals)
+	{
+		if (TiePositions[0].IsSet())
+		{
+			TiePositions[0] = ToRoot[0].TransformPosition(TiePositions[0].GetValue());
+		}
+		if (TiePositions[1].IsSet())
+		{
+			TiePositions[1] = ToRoot[Num - 1].TransformPosition(TiePositions[1].GetValue());
+		}
+	}
+
+	TArray<FEgLightGrip> Grips = InGrips;
+	for (FEgLightGrip& Grip : Grips)
+	{
+		// The shoulder, on the held point's side of any doorway, then in rope space.
+		const FVector OnRopeSide = Grip.AnchorToRopePoint.TransformPosition(Grip.Anchor);
+		Grip.Anchor = bPortals ? ToRoot[Rope.GetSpaceIndex(Grip.Distance)].TransformPosition(OnRopeSide) : OnRopeSide;
+	}
+
+	// Sweep a shape on particle Space's own side of any doorway; the hit comes back in rope space.
+	auto Sweep = [&](int32 Space, const FVector& From, const FVector& To, const FCollisionShape& Shape, FHitResult& Hit) -> bool
+	{
+		if (!bPortals)
+		{
+			return World->SweepSingleByObjectType(Hit, From, To, FQuat::Identity, ObjectParams, Shape, QueryParams);
+		}
+		const FTransform& X = ToRoot[Space];
+		if (!World->SweepSingleByObjectType(Hit, X.InverseTransformPosition(From), X.InverseTransformPosition(To), FQuat::Identity, ObjectParams, Shape, QueryParams))
+		{
+			return false;
+		}
+		Hit.Location = X.TransformPosition(Hit.Location);
+		Hit.ImpactPoint = X.TransformPosition(Hit.ImpactPoint);
+		Hit.Normal = X.TransformVectorNoScale(Hit.Normal);
+		Hit.ImpactNormal = X.TransformVectorNoScale(Hit.ImpactNormal);
+		return true;
+	};
 
 	/**
 	 * A contact found by a sweep, kept as a constraint for the rest of the substep so it is solved
@@ -1337,7 +1609,7 @@ void UEgTetherSolver::SolveRope(FEgRopeState& Rope, int32 RopeId, float DeltaTim
 			}
 
 			FHitResult Hit;
-			if (!World->SweepSingleByObjectType(Hit, Safe[I], Particle.Position, FQuat::Identity, ObjectParams, Sphere, QueryParams))
+			if (!Sweep(I, Safe[I], Particle.Position, Sphere, Hit))
 			{
 				if (bClamp)
 				{
@@ -1379,7 +1651,7 @@ void UEgTetherSolver::SolveRope(FEgRopeState& Rope, int32 RopeId, float DeltaTim
 				continue; // too short to reach past what its particles already touch
 			}
 			FHitResult Hit;
-			if (!World->SweepSingleByObjectType(Hit, A, B, FQuat::Identity, ObjectParams, SegmentSphere, QueryParams) || Hit.bStartPenetrating)
+			if (!Sweep(I, A, B, SegmentSphere, Hit) || Hit.bStartPenetrating)
 			{
 				continue;
 			}
@@ -1559,6 +1831,36 @@ void UEgTetherSolver::SolveRope(FEgRopeState& Rope, int32 RopeId, float DeltaTim
 
 	Rope.MaxStretch = WorstStretch;
 
+	// Back from rope space to where each particle really is.
+	if (bPortals)
+	{
+		for (int32 I = 0; I < Num; ++I)
+		{
+			P[I].Position = ToRoot[I].InverseTransformPosition(P[I].Position);
+			P[I].PrevPosition = ToRoot[I].InverseTransformPosition(P[I].PrevPosition);
+			P[I].Gravity = ToRoot[I].InverseTransformVectorNoScale(P[I].Gravity);
+		}
+	}
+
+	// Free particles that went in through the front of an open doorway this frame (moved by the caller).
+	if (const UEgPortalSubsystem* Portals = UEgPortalSubsystem::Get(this))
+	{
+		if (Portals->GetPortals().Num() > 0)
+		{
+			for (int32 I = 0; I < Num; ++I)
+			{
+				if (InvMass(I) == 0.f)
+				{
+					continue;
+				}
+				if (AEgPortal* Portal = Portals->FindPortalCrossed(FrameStart[I], P[I].Position))
+				{
+					OutCrossings.Emplace(I, Portal);
+				}
+			}
+		}
+	}
+
 	// Sleep once the rope has been still for a while: it stops costing anything until touched.
 	float MaxMoveSq = 0.f;
 	for (int32 I = 0; I < Num; ++I)
@@ -1701,10 +2003,6 @@ void UEgTetherSolver::NotifyPortalCrossing(const AActor* Actor, AEgPortal* Porta
 	for (TPair<int32, FEgTether>& Pair : Tethers)
 	{
 		FEgTether& Tether = Pair.Value;
-		if (Tether.IsRopeGrip())
-		{
-			continue; // ropes don't go through doorways yet; hands let go of them first
-		}
 		const USceneComponent* Body = Tether.Body.Get();
 		const UEgHandleComponent* Handle = Tether.Handle.Get();
 		if (Body && Body->GetOwner() == Actor)
@@ -1716,6 +2014,64 @@ void UEgTetherSolver::NotifyPortalCrossing(const AActor* Actor, AEgPortal* Porta
 			Tether.PortalPath.OnBCrossed(Portal);
 		}
 	}
+
+	// A rope end tied to the thing goes through with it.
+	TArray<TPair<int32, int32>> TiedEnds;
+	for (const TPair<int32, FEgRopeState>& Pair : Ropes)
+	{
+		for (const EEgRopeEnd End : { EEgRopeEnd::Start, EEgRopeEnd::End })
+		{
+			const UEgHandleComponent* Tie = Pair.Value.GetTie(End);
+			if (Tie && Tie->GetOwner() == Actor && Pair.Value.Particles.Num() > 0)
+			{
+				TiedEnds.Emplace(Pair.Key, End == EEgRopeEnd::Start ? 0 : Pair.Value.Particles.Num() - 1);
+			}
+		}
+	}
+	for (const TPair<int32, int32>& TiedEnd : TiedEnds)
+	{
+		CrossRopeParticle(TiedEnd.Key, TiedEnd.Value, Portal);
+		if (FEgRopeState* Rope = Ropes.Find(TiedEnd.Key))
+		{
+			Rope->QuietFrames = 0;
+		}
+	}
+}
+
+FVector UEgTetherSolver::GetRopePointForTether(int32 TetherId, float Distance) const
+{
+	const FEgTether* Tether = Tethers.Find(TetherId);
+	const FEgRopeState* Rope = Tether ? Ropes.Find(Tether->RopeId) : nullptr;
+	if (!Rope)
+	{
+		return FVector::ZeroVector;
+	}
+	// On its own segment's side -> rope space -> the held point's side -> the body's side.
+	const FVector Point = Rope->GetPoint(Distance);
+	if (!Rope->HasPortals() && Tether->PortalPath.IsEmpty())
+	{
+		return Point;
+	}
+	const FVector Root = Rope->GetParticleToRoot(Rope->GetSpaceIndex(Distance)).TransformPosition(Point);
+	const FVector OnHeldSide = Rope->GetParticleToRoot(Rope->GetSpaceIndex(Tether->RopeDistance)).InverseTransformPosition(Root);
+	return Tether->PortalPath.GetBToA().TransformPosition(OnHeldSide);
+}
+
+float UEgTetherSolver::FindNearestRopeDistanceForTether(int32 TetherId, const FVector& BodyPoint, float AroundDistance, float Window) const
+{
+	const FEgTether* Tether = Tethers.Find(TetherId);
+	const FEgRopeState* Rope = Tether ? Ropes.Find(Tether->RopeId) : nullptr;
+	if (!Rope)
+	{
+		return AroundDistance;
+	}
+	if (!Rope->HasPortals() && Tether->PortalPath.IsEmpty())
+	{
+		return Rope->FindNearestDistance(BodyPoint, AroundDistance, Window);
+	}
+	const FVector OnHeldSide = Tether->PortalPath.GetAToB().TransformPosition(BodyPoint);
+	const FVector Root = Rope->GetParticleToRoot(Rope->GetSpaceIndex(Tether->RopeDistance)).TransformPosition(OnHeldSide);
+	return Rope->FindNearestDistanceInRopeSpace(Root, AroundDistance, Window);
 }
 
 bool UEgTetherSolver::IsPortalInUse(const AEgPortal* Portal) const
@@ -1723,6 +2079,13 @@ bool UEgTetherSolver::IsPortalInUse(const AEgPortal* Portal) const
 	for (const TPair<int32, FEgTether>& Pair : Tethers)
 	{
 		if (Pair.Value.PortalPath.Uses(Portal))
+		{
+			return true;
+		}
+	}
+	for (const TPair<int32, FEgRopeState>& Pair : Ropes)
+	{
+		if (Pair.Value.UsesPortal(Portal))
 		{
 			return true;
 		}
@@ -1792,9 +2155,9 @@ void UEgTetherSolver::DrawDebug() const
 			// Through a doorway: draw it where it would be on the body's side.
 			B = Tether.PortalPath.IsEmpty() ? Handle->GetGripLocation() : Tether.PortalPath.GetBToA().TransformPosition(Handle->GetGripLocation());
 		}
-		else if (const FEgRopeState* Rope = Ropes.Find(Tether.RopeId))
+		else if (Ropes.Contains(Tether.RopeId))
 		{
-			B = Rope->GetPoint(Tether.RopeDistance);
+			B = GetRopePointForTether(Pair.Key, Tether.RopeDistance);
 		}
 		else
 		{

@@ -4,7 +4,6 @@
 #include "Portal/EgPortalSubsystem.h"
 #include "Tether/EgHandleComponent.h"
 #include "Camera/PlayerCameraManager.h"
-#include "Components/BoxComponent.h"
 #include "Components/SceneCaptureComponent2D.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/Engine.h"
@@ -74,16 +73,6 @@ AEgPortal::AEgPortal()
 	Surface = MakeMesh(TEXT("Surface"), CubeMesh.Object, false);
 	Surface->SetCastShadow(false);
 	Surface->bVisibleInReflectionCaptures = false;
-
-	// Ropes sweep by object type, which ignores collision responses: a query-only pane that
-	// ignores every channel is felt by ropes and by nothing else (not you, not crates, not the camera).
-	RopeStop = CreateDefaultSubobject<UBoxComponent>(TEXT("RopeStop"));
-	RopeStop->SetupAttachment(Root);
-	RopeStop->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
-	RopeStop->SetCollisionObjectType(ECC_WorldDynamic);
-	RopeStop->SetCollisionResponseToAllChannels(ECR_Ignore);
-	RopeStop->SetGenerateOverlapEvents(false);
-	RopeStop->SetCanEverAffectNavigation(false);
 
 	DoorPanel = MakeMesh(TEXT("DoorPanel"), CubeMesh.Object, true);
 	TokenMesh = MakeMesh(TEXT("TokenMesh"), SphereMesh.Object, false);
@@ -161,9 +150,6 @@ void AEgPortal::OnConstruction(const FTransform& Transform)
 
 	Surface->SetRelativeLocation(FVector(-SurfaceDepth * 0.5f, 0.f, (Height + SurfaceOverlap) * 0.5f));
 	Surface->SetRelativeScale3D(FVector(SurfaceDepth, Width + 2.f * SurfaceOverlap, Height + SurfaceOverlap) / 100.f);
-
-	RopeStop->SetRelativeLocation(FVector(0.f, 0.f, Height * 0.5f));
-	RopeStop->SetBoxExtent(FVector(1.f, Width * 0.5f, Height * 0.5f));
 
 	DoorPanel->SetRelativeLocation(FVector(0.f, 0.f, Height * 0.5f));
 	DoorPanel->SetRelativeScale3D(FVector(PanelThickness, Width, Height) / 100.f);
@@ -313,7 +299,6 @@ void AEgPortal::ApplyDoorVisuals()
 	DoorPanel->SetVisibility(!bOpen);
 	DoorPanel->SetCollisionEnabled(bOpen ? ECollisionEnabled::NoCollision : ECollisionEnabled::QueryAndPhysics);
 	TokenMesh->SetVisibility(bOpen);
-	RopeStop->SetCollisionEnabled(bPassable ? ECollisionEnabled::QueryOnly : ECollisionEnabled::NoCollision);
 	if (!bPassable)
 	{
 		Surface->SetVisibility(false);

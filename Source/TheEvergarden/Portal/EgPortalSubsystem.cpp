@@ -202,16 +202,11 @@ void UEgPortalSubsystem::UpdateTraveller(FTraveller& Traveller)
 		return;
 	}
 
+	// Things tied to a rope cross too: the rope follows them through (UEgTetherSolver).
 	const FVector Centre = GetCentre(Actor);
-	const UEgTetherSolver* Solver = UEgTetherSolver::Get(this);
-	const bool bTied = Solver && Solver->IsTiedToRope(Actor);
-
-	if (!bTied)
+	if (AEgPortal* Portal = FindPortalCrossed(Traveller.LastCentre, Centre))
 	{
-		if (AEgPortal* Portal = FindPortalCrossed(Traveller.LastCentre, Centre))
-		{
-			Cross(Actor, Portal);
-		}
+		Cross(Actor, Portal);
 	}
 
 	Traveller.LastCentre = GetCentre(Actor);
@@ -420,7 +415,7 @@ bool UEgPortalSubsystem::CanClose(const AEgPortal* Portal, FString* OutReason) c
 		{
 			if (OutReason)
 			{
-				*OutReason = TEXT("Something is held through this doorway. Let go first.");
+				*OutReason = TEXT("A rope or a hold runs through this doorway. Clear it first.");
 			}
 			return false;
 		}

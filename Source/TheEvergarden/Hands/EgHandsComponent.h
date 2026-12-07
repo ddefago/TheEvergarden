@@ -139,9 +139,8 @@ public:
 	void ReleaseAll();
 
 	/**
-	 * The body just went through a doorway and turned by Rotation. Hands on handles keep holding
-	 * (the tether runs through the doorway). Hands on ropes let go: ropes don't go through
-	 * doorways yet.
+	 * The body just went through a doorway and turned by Rotation. Hands keep holding handles and
+	 * ropes: the tether (and the rope) now runs through the doorway.
 	 */
 	void OnOwnerCrossedPortal(const FQuat& Rotation);
 

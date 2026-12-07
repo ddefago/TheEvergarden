@@ -7,7 +7,6 @@
 #include "Engine/EngineTypes.h"
 #include "EgPortal.generated.h"
 
-class UBoxComponent;
 class UEgHandleComponent;
 class UMaterialInstanceDynamic;
 class UMaterialInterface;
@@ -168,10 +167,6 @@ private:
 	/** Shows the view through the doorway. A shallow box behind the opening, so the camera's near plane never cuts it away. */
 	UPROPERTY(VisibleAnywhere, Category = "Evergarden")
 	TObjectPtr<UStaticMeshComponent> Surface;
-
-	/** Invisible pane in the opening that only ropes collide with (ropes don't go through doorways yet). */
-	UPROPERTY(VisibleAnywhere, Category = "Evergarden")
-	TObjectPtr<UBoxComponent> RopeStop;
 
 	/** Fills the opening while the doorway is closed. */
 	UPROPERTY(VisibleAnywhere, Category = "Evergarden")

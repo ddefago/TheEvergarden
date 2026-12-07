@@ -521,6 +521,27 @@ void AEgTestRoom::BuildMilestone4Props(const FActorSpawnParameters& Params)
 		{ FVector(700.f, 650.f, LedgeHeight), FVector(-1.f, 0.f, 0.f), Up, false },
 		/*bStartsOpen*/ false);
 
+	// A rope tied to a floor ring near the Main doorway, lying on the floor: carry its free end
+	// through the doorway into the annex (and tie it to the annex crate to haul the crate back).
+	{
+		const FVector RingLocal(-450.f, -850.f, 12.f);
+		AEgAnchor* Ring = World->SpawnActor<AEgAnchor>(RoomTransform.TransformPosition(RingLocal), GetActorRotation(), Params);
+		TrackSpawned(Ring);
+
+		const FTransform RopeTransform(GetActorRotation(), RoomTransform.TransformPosition(RingLocal));
+		AEgRope* Rope = World->SpawnActorDeferred<AEgRope>(AEgRope::StaticClass(), RopeTransform, nullptr, nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+		if (Rope)
+		{
+			const FVector Scale = RoomTransform.GetScale3D().Reciprocal();
+			Rope->Length = 850.f;
+			Rope->TieStartTo = Ring;
+			Rope->Waypoints.Add((FVector(-450.f, -250.f, 4.f) - RingLocal) * Scale);
+			Rope->FreeEndLocation = (FVector(-200.f, -250.f, 4.f) - RingLocal) * Scale;
+			Rope->FinishSpawning(RopeTransform);
+			TrackSpawned(Rope);
+		}
+	}
+
 	// A crate in the annex to drag through the wall doorway.
 	{
 		const float HalfSize = GetDefault<AEgCrate>()->Size * 0.5f;
