@@ -5,8 +5,9 @@ of the other: somewhere else, facing another way, maybe standing on a wall. Ever
 goes through is carried by one transform, so your own **down** turns with you (gravity still
 belongs to you, never the room). The camera goes through on its own, a moment after you.
 
-Doorways can be open or closed. A fixed number of **tokens** exists: one per doorway that is
-open when play starts. Close a doorway to take its token; open another to put it there.
+**Tokens** (your rules from today): you start with none. Some doorways are **stuck open** and
+can never close. Some are **open and hold a token**: close one to take its token. Some are
+**closed**: opening one costs a token. A few **loose tokens** lie around to be found.
 
 ## Getting the new code (about 5 minutes)
 
@@ -36,20 +37,25 @@ To go back to main later: `git switch main`.
 ## What's in the level
 
 The annex is a closed grey room with no way in except through doorways. Doorways are grey
-door frames. An **open** doorway shows the view out of its partner and has a gold ball (its
-token) on top of the frame. A **closed** one is filled with a grey panel and has no ball.
+door frames. An open doorway shows the view out of its partner. If it has a **gold ball** on top
+of the frame, that's its token and you can close it to take the token. An open doorway with
+**no ball** is stuck open. A **closed** one is filled with a grey panel. Loose tokens are gold
+balls floating at waist height, turning slowly: walk into one to pick it up.
 
 | Doorway | One end | Other end | Starts |
 |---|---|---|---|
-| **Main** | Main room floor, near the pink wall (behind you and to the left at the start) | Annex floor | Open |
-| **Wall** | Annex floor | Standing sideways on the annex's far wall | Open |
+| **Main** | Main room floor, near the pink wall (behind you and to the left at the start) | Annex floor | Stuck open |
+| **Wall** | Annex floor | Standing sideways on the annex's far wall | Open, holds a token |
 | **Ceiling** | Annex floor | Hanging upside down from the annex ceiling | Closed |
 | **Shortcut** | Annex floor | Main room, on top of the ledge | Closed |
 
 There's also a new rope tied to a ring on the main room floor, a few steps to the right of the
 Main doorway, lying on the floor toward the middle of the room.
 
-So there are 4 doorways and 2 tokens. In the annex, the four floor doorways stand around the
+Loose tokens: one in the main room (a few steps ahead and to the left of the start), one in a
+corner of the annex.
+
+So there are 4 doorways and 3 tokens (Wall's and the two loose ones), and you start with 0. In the annex, the four floor doorways stand around the
 middle of the room, all facing the middle.
 
 A doorway only works from the front (the side its knob is on). From behind, it's just a frame
@@ -69,7 +75,7 @@ The real way to open or close a doorway is its **knob**: the small ball on the f
 left-hand post (as you face the doorway), at hand height. Hold it (R1) and squeeze it all the way (R2). Y / F does the
 same from anywhere you can see the doorway, to save time while testing.
 
-Yellow text at the top left says what happened ("Doorway closed. Tokens in hand: 1 of 2").
+Yellow text at the top left says what happened ("Doorway closed, token taken. Tokens in hand: 1").
 Red text says why something was refused.
 
 ## What to try
@@ -92,21 +98,22 @@ Red text says why something was refused.
 4. Walk back through. **Expect:** back on the floor, the same smooth way.
 
 ### 3. Tokens
-1. In the annex, look at the **Ceiling** doorway and press Y/F. **Expect:** red "No token to
-   open this doorway. Close another doorway first."
-2. Close the **Wall** doorway (Y/F, or its knob). **Expect:** grey panel, gold ball gone,
-   "Tokens in hand: 1 of 2".
-3. Open the **Ceiling** doorway. Walk through. **Expect:** you come out upside down on the
-   ceiling, standing on it.
-4. Try the **Shortcut** too: close one of the open doorways first. It takes you onto the main
-   room's ledge.
-5. Try closing **Main** while you're in the annex, and opening Shortcut instead: the way home
-   changes.
+1. Before picking anything up, go into the annex and press Y/F at the **Ceiling** doorway.
+   **Expect:** red "No token to open this doorway. Find one, or close a doorway that holds one."
+2. Press Y/F at **Main**. **Expect:** "This doorway is stuck open."
+3. Close the **Wall** doorway (Y/F, or its knob). **Expect:** grey panel, gold ball gone,
+   "Doorway closed, token taken. Tokens in hand: 1".
+4. Open the **Ceiling** doorway. **Expect:** "Tokens in hand: 0", and a gold ball appears on its
+   frame. Walk through: you come out upside down on the ceiling, standing on it.
+5. Walk into the loose token in the annex corner. **Expect:** it disappears, "Found a token.
+   Tokens in hand: 1". Open **Shortcut** with it: it takes you onto the main room's ledge.
+6. Pick up the main room's loose token too, then open Wall again. Now all four are open and you
+   hold 0. Close any one except Main to get a token back.
 
 ### 4. Things that refuse to close
-1. Stand in a doorway (half-way through) and press Y/F on it. **Expect:** "Something is
+1. Stand half-way through the **Wall** doorway (open) and press Y/F on it. **Expect:** "Something is
    standing in the doorway."
-2. Hold the knob of a doorway (R1) and walk backwards through that same doorway, still holding.
+2. Hold the knob of the **Wall** doorway (R1) and walk backwards through it, still holding.
    Then try to close it. **Expect:** "A rope or a hold runs through this doorway. Clear it first."
 
 ### 5. Holding things through a doorway
@@ -127,16 +134,17 @@ Use the new rope by the Main doorway (tied to a floor ring).
    doorway you see it continue on the main room floor to its ring. No gap, no jump at the opening.
 2. Keep walking away in the annex until the rope goes tight. **Expect:** it stops you at the
    rope's length measured through the doorway, as if the doorway weren't there.
-3. Try to close Main (Y/F) with the rope through it. **Expect:** "A rope or a hold runs
-   through this doorway. Clear it first." and it stays open, even after you let go of the rope
-   (the rope itself is through it).
+3. Main is stuck open, so use **Wall** for this one: carry the end through Wall (if it's open),
+   drop it there, come back to the annex floor and try to close Wall (Y/F). **Expect:** "A rope
+   or a hold runs through this doorway. Clear it first." and it stays open, even though you
+   let go of the rope (the rope itself is through it).
 4. Drop the end in the annex, go back through, and pull the rope back from the main room side
    (grab it near the ring and walk away). **Expect:** the rope slides back out of the doorway
    and comes home whole.
 5. Tie the free end to the annex crate (rope end in one hand, crate handle in the other, squeeze
    both). Go back to the main room and pull the rope. **Expect:** the crate is hauled through the
    doorway and comes out on your side.
-6. Carry the rope through the **Wall** doorway too. **Expect:** the part past the second doorway
+6. With the rope through both Main and Wall (step 3), look at the part past Wall. **Expect:** the part past the second doorway
    falls toward the wall (each piece of rope keeps the down of the side it's on).
 7. Climb: from the annex, hold the rope where it comes out of the doorway and pull yourself
    toward it. **Expect:** you're pulled toward the doorway, like toward a ring.

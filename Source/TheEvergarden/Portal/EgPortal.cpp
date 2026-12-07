@@ -160,7 +160,7 @@ void AEgPortal::OnConstruction(const FTransform& Transform)
 	// Knob on the front of the right post, at hand height.
 	Knob->SetRelativeLocation(FVector(FrameDepth * 0.5f + KnobOut, (Width + T) * 0.5f, KnobHeight));
 
-	bOpen = bStartsOpen;
+	bOpen = bStartsOpen || bStuckOpen;
 	ApplyDoorVisuals();
 }
 
@@ -277,6 +277,12 @@ bool AEgPortal::ToggleDoor()
 	return Portals ? Portals->RequestToggle(this) : false;
 }
 
+bool AEgPortal::IsStuckOpen() const
+{
+	const AEgPortal* Partner = GetPartner();
+	return bStuckOpen || (Partner && Partner->bStuckOpen);
+}
+
 void AEgPortal::SetOpenState(bool bNewOpen)
 {
 	bOpen = bNewOpen;
@@ -298,7 +304,7 @@ void AEgPortal::ApplyDoorVisuals()
 	const bool bPassable = bOpen && GetPartner() != nullptr;
 	DoorPanel->SetVisibility(!bOpen);
 	DoorPanel->SetCollisionEnabled(bOpen ? ECollisionEnabled::NoCollision : ECollisionEnabled::QueryAndPhysics);
-	TokenMesh->SetVisibility(bOpen);
+	TokenMesh->SetVisibility(bOpen && !IsStuckOpen()); // a stuck doorway holds no token
 	if (!bPassable)
 	{
 		Surface->SetVisibility(false);

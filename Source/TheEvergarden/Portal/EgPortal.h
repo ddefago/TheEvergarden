@@ -32,9 +32,10 @@ class UTextureRenderTarget2D;
  * when playing in the editor. Set Surface Material to use your own instead (one texture
  * parameter named PortalTexture, sampled with screen-position UVs, unlit).
  *
- * Doorway tokens: a doorway is open or closed (a panel fills it). Opening one costs a token,
- * closing one gives it back (see UEgPortalSubsystem). Both ends of a doorway open and close
- * together. Squeeze the knob on the frame (hold it with R1/L1, squeeze fully with R2/L2) to open
+ * Doorway tokens (see UEgPortalSubsystem): a doorway is closed (a panel fills it), open and
+ * holding a token (gold ball on the lintel: close it to take the token), or stuck open (no
+ * ball; it can never close). Opening a closed doorway costs a token. Both ends of a doorway
+ * open and close together. Squeeze the knob on the frame (hold it with R1/L1, squeeze fully with R2/L2) to open
  * or close it. A doorway that something runs through (a hand holding something on the other
  * side, a body half-way through) refuses to close.
  */
@@ -73,12 +74,15 @@ public:
 	float FrameDepth = 30.f;
 
 	/**
-	 * Open when play starts (holding a token). The doorway's two ends should agree; if they
-	 * don't, the one that starts play first decides. Every doorway that starts open brings one
-	 * token into the world: that count never changes.
+	 * Open when play starts, holding a token (close it to take the token). The doorway's two
+	 * ends should agree; if they don't, the one that starts play first decides.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Evergarden|Portal")
 	bool bStartsOpen = true;
+
+	/** Always open, holds no token, can never be closed. Set on either end. Overrides Starts Open. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Evergarden|Portal")
+	bool bStuckOpen = false;
 
 	/** Stop rendering the view through the doorway past this distance from the camera (cm). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Evergarden|Portal", meta = (ClampMin = "500.0"))
@@ -125,6 +129,9 @@ public:
 	// ---- Door --------------------------------------------------------------------------------
 
 	bool IsOpen() const { return bOpen; }
+
+	/** Can never close (either end says so). */
+	bool IsStuckOpen() const;
 
 	/** Open and linked: things can go through. */
 	bool CanPass() const { return bOpen && GetPartner() != nullptr; }

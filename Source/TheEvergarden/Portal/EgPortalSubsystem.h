@@ -23,10 +23,11 @@ class AEgPortalGhost;
  * The camera crosses on its own: it goes through a doorway when the line from your body to the
  * camera does, not when you do (ResolveCameraView, used by AEgPlayerCameraManager).
  *
- * Tokens (Daniel's rule): a fixed number of tokens exists, one for each doorway that is open
- * when play starts. An open doorway holds its token. Close a doorway to take its token; open
- * another to put it there. There are more doorways than tokens, so opening one means closing
- * another.
+ * Tokens (Daniel's rules): you start with none. Some doorways are stuck open and can never
+ * close. Some are open and hold a token: close one to take its token. Some are closed: opening
+ * one puts a token in it. Loose tokens lie around (AEgTokenPickup) to be found. There are more
+ * doorways than tokens, so the tokens you carry act like a tether length: how far from the
+ * stuck-open paths you can open your way.
  *
  * Ropes go through doorways too: each rope piece crosses on its own, and the solver keeps the
  * rope's links measured through the doorway. A doorway with a rope through it can't close.
@@ -65,13 +66,12 @@ public:
 	/** Open or close a doorway, paying or taking back a token. Says on screen why it can't. */
 	bool RequestToggle(AEgPortal* Portal);
 
-	/** Tokens not sitting in an open doorway. */
+	/** Tokens you carry (not in a doorway, not lying around). Starts at 0. */
 	UFUNCTION(BlueprintPure, Category = "Evergarden|Portal")
-	int32 GetTokensInHand() const;
+	int32 GetTokensInHand() const { return TokensInHand; }
 
-	/** All tokens in the world (doorways open at the start of play). */
-	UFUNCTION(BlueprintPure, Category = "Evergarden|Portal")
-	int32 GetTotalTokens() const { return TotalTokens; }
+	/** You picked up a loose token. */
+	void AddTokenToHand();
 
 	/** Can this doorway be closed right now? If not, Reason says why. */
 	bool CanClose(const AEgPortal* Portal, FString* OutReason = nullptr) const;
@@ -90,7 +90,6 @@ private:
 	void UpdateTraveller(FTraveller& Traveller);
 	void Cross(AActor* Actor, AEgPortal* Portal);
 	void UpdateGhost(FTraveller& Traveller);
-	int32 CountOpenDoorways() const;
 
 	static bool CanTravel(const AActor* Actor);
 	static FVector GetCentre(const AActor* Actor);
@@ -102,7 +101,7 @@ private:
 	TArray<TWeakObjectPtr<AEgPortal>> Portals;
 	TArray<FTraveller> Travellers;
 
-	int32 TotalTokens = 0;
+	int32 TokensInHand = 0;
 	bool bTokensSetUp = false;
 	float GatherCooldown = 0.f;
 };

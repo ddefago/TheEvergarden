@@ -352,9 +352,8 @@ void UEgPortalSubsystem::SetUpTokens()
 {
 	bTokensSetUp = true;
 
-	// Both ends of a doorway share one state; the end met first decides.
+	// Both ends of a doorway share one state; the end met first decides. Stuck wins.
 	TSet<const AEgPortal*> Seen;
-	TotalTokens = 0;
 	for (const TWeakObjectPtr<AEgPortal>& Weak : Portals)
 	{
 		AEgPortal* Portal = Weak.Get();
@@ -366,39 +365,15 @@ void UEgPortalSubsystem::SetUpTokens()
 		if (AEgPortal* Partner = Portal->GetPartner())
 		{
 			Seen.Add(Partner);
-			Portal->SetOpenState(Portal->IsOpen());
-			if (Portal->IsOpen())
-			{
-				++TotalTokens;
-			}
+			Portal->SetOpenState(Portal->IsStuckOpen() || Portal->IsOpen());
 		}
 	}
 }
 
-int32 UEgPortalSubsystem::CountOpenDoorways() const
+void UEgPortalSubsystem::AddTokenToHand()
 {
-	TSet<const AEgPortal*> Seen;
-	int32 Open = 0;
-	for (const TWeakObjectPtr<AEgPortal>& Weak : Portals)
-	{
-		const AEgPortal* Portal = Weak.Get();
-		if (!Portal || Seen.Contains(Portal) || !Portal->GetPartner())
-		{
-			continue;
-		}
-		Seen.Add(Portal);
-		Seen.Add(Portal->GetPartner());
-		if (Portal->IsOpen())
-		{
-			++Open;
-		}
-	}
-	return Open;
-}
-
-int32 UEgPortalSubsystem::GetTokensInHand() const
-{
-	return FMath::Max(TotalTokens - CountOpenDoorways(), 0);
+	++TokensInHand;
+	EgPortals::Say(FString::Printf(TEXT("Found a token. Tokens in hand: %d"), TokensInHand));
 }
 
 bool UEgPortalSubsystem::CanClose(const AEgPortal* Portal, FString* OutReason) const
@@ -464,6 +439,11 @@ bool UEgPortalSubsystem::RequestToggle(AEgPortal* Portal)
 
 	if (Portal->IsOpen())
 	{
+		if (Portal->IsStuckOpen())
+		{
+			EgPortals::Say(TEXT("This doorway is stuck open."), FColor::Red);
+			return false;
+		}
 		FString Reason;
 		if (!CanClose(Portal, &Reason))
 		{
@@ -471,16 +451,18 @@ bool UEgPortalSubsystem::RequestToggle(AEgPortal* Portal)
 			return false;
 		}
 		Portal->SetOpenState(false);
-		EgPortals::Say(FString::Printf(TEXT("Doorway closed. Tokens in hand: %d of %d"), GetTokensInHand(), TotalTokens));
+		++TokensInHand;
+		EgPortals::Say(FString::Printf(TEXT("Doorway closed, token taken. Tokens in hand: %d"), TokensInHand));
 		return true;
 	}
 
-	if (GetTokensInHand() <= 0)
+	if (TokensInHand <= 0)
 	{
-		EgPortals::Say(TEXT("No token to open this doorway. Close another doorway first."), FColor::Red);
+		EgPortals::Say(TEXT("No token to open this doorway. Find one, or close a doorway that holds one."), FColor::Red);
 		return false;
 	}
+	--TokensInHand;
 	Portal->SetOpenState(true);
-	EgPortals::Say(FString::Printf(TEXT("Doorway opened. Tokens in hand: %d of %d"), GetTokensInHand(), TotalTokens));
+	EgPortals::Say(FString::Printf(TEXT("Doorway opened. Tokens in hand: %d"), TokensInHand));
 	return true;
 }
