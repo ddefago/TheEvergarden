@@ -192,6 +192,9 @@ public:
 	const FEgRopeState* FindRope(int32 RopeId) const { return Ropes.Find(RopeId); }
 	const TMap<int32, FEgRopeState>& GetRopes() const { return Ropes; }
 
+	/** Set the gravity (cm/s^2) of every particle of a rope. Ropes start with their owner's gravity. */
+	void SetRopeGravity(int32 RopeId, const FVector& Gravity);
+
 	/** Tie a rope end to a handle (nullptr unties). The end snaps to the handle. */
 	void TieRope(int32 RopeId, EEgRopeEnd End, UEgHandleComponent* Handle);
 

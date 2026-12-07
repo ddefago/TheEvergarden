@@ -2,6 +2,7 @@
 
 #include "World/EgRope.h"
 #include "Tether/EgHandleComponent.h"
+#include "Gravity/EgGravityComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
@@ -25,6 +26,8 @@ AEgRope::AEgRope()
 	Segments->SetGenerateOverlapEvents(false);
 	Segments->SetCanEverAffectNavigation(false);
 	Segments->SetCastShadow(true);
+
+	Gravity = CreateDefaultSubobject<UEgGravityComponent>(TEXT("Gravity"));
 }
 
 UEgHandleComponent* AEgRope::FindNearestHandleOn(const AActor* Actor, const FVector& WorldPoint)
@@ -117,10 +120,28 @@ void AEgRope::BeginPlay()
 	RopeId = Solver->CreateRope(this, Path, Length, ParticleSpacing, Radius);
 	Solver->TieRope(RopeId, EEgRopeEnd::Start, StartTie);
 	Solver->TieRope(RopeId, EEgRopeEnd::End, EndTie);
+
+	// CreateRope already read our gravity; keep the particles in step when it changes.
+	if (Gravity)
+	{
+		Gravity->OnGravityChanged.AddUObject(this, &AEgRope::HandleGravityChanged);
+	}
+}
+
+void AEgRope::HandleGravityChanged(UEgGravityComponent* ChangedGravity, const FVector& NewGravity)
+{
+	if (UEgTetherSolver* Solver = UEgTetherSolver::Get(this))
+	{
+		Solver->SetRopeGravity(RopeId, NewGravity);
+	}
 }
 
 void AEgRope::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	if (Gravity)
+	{
+		Gravity->OnGravityChanged.RemoveAll(this);
+	}
 	if (UEgTetherSolver* Solver = UEgTetherSolver::Get(this))
 	{
 		Solver->DestroyRope(RopeId);

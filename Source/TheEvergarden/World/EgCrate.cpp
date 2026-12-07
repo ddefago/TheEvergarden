@@ -2,6 +2,7 @@
 
 #include "World/EgCrate.h"
 #include "Tether/EgHandleComponent.h"
+#include "Gravity/EgGravityComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/CollisionProfile.h"
 #include "Engine/StaticMesh.h"
@@ -31,6 +32,9 @@ AEgCrate::AEgCrate()
 	Mesh->SetLinearDamping(0.2f);
 	Mesh->SetAngularDamping(0.8f);
 	Mesh->SetCanEverAffectNavigation(false);
+	Mesh->SetGenerateOverlapEvents(true); // so gravity pads notice it
+
+	Gravity = CreateDefaultSubobject<UEgGravityComponent>(TEXT("Gravity"));
 
 	for (int32 I = 0; I < 4; ++I)
 	{

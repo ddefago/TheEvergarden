@@ -2,6 +2,7 @@
 
 #include "Tether/EgTetherSolver.h"
 #include "Tether/EgHandleComponent.h"
+#include "Gravity/EgGravityComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "Components/SceneComponent.h"
 #include "GameFramework/Character.h"
@@ -245,8 +246,8 @@ int32 UEgTetherSolver::CreateRope(AActor* Owner, const TArray<FVector>& Path, fl
 	const int32 Segments = FMath::Clamp(FMath::CeilToInt(Rope.Length / FMath::Max(ParticleSpacing, 5.f)), 1, 512);
 	Rope.SegmentLength = Rope.Length / Segments;
 
-	const UWorld* World = GetWorld();
-	const FVector Gravity(0.f, 0.f, World ? World->GetGravityZ() : -980.f);
+	// Gravity belongs to the thing: the rope falls the way its owner does.
+	const FVector Gravity = Owner ? UEgGravityComponent::GetGravityFor(Owner) : UEgGravityComponent::GetWorldGravity(this);
 
 	TArray<FVector> Points;
 	LayOutAlongPath(Path, Rope.SegmentLength, Segments, Points);
@@ -263,6 +264,17 @@ int32 UEgTetherSolver::CreateRope(AActor* Owner, const TArray<FVector>& Path, fl
 	const int32 Id = NextRopeId++;
 	Ropes.Add(Id, MoveTemp(Rope));
 	return Id;
+}
+
+void UEgTetherSolver::SetRopeGravity(int32 RopeId, const FVector& Gravity)
+{
+	if (FEgRopeState* Rope = Ropes.Find(RopeId))
+	{
+		for (FEgRopeParticle& Particle : Rope->Particles)
+		{
+			Particle.Gravity = Gravity;
+		}
+	}
 }
 
 void UEgTetherSolver::LayOutAlongPath(const TArray<FVector>& Path, float Spacing, int32 Segments, TArray<FVector>& OutPoints)

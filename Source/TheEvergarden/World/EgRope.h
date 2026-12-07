@@ -8,6 +8,7 @@
 #include "EgRope.generated.h"
 
 class UEgHandleComponent;
+class UEgGravityComponent;
 class UInstancedStaticMeshComponent;
 
 /**
@@ -20,6 +21,8 @@ class UInstancedStaticMeshComponent;
  * Placing one: the actor's location is the start of the rope, and the diamond widgets are
  * where it runs when play starts: through each Waypoint, then to Free End Location. Set
  * Tie Start To / Tie End To to an anchor or crate to tie that end to its nearest handle.
+ *
+ * The rope falls its own way (its Gravity component), whatever the hands holding it do.
  */
 UCLASS()
 class THEEVERGARDEN_API AEgRope : public AActor
@@ -34,6 +37,8 @@ public:
 
 	/** The solver's id for this rope (INDEX_NONE before BeginPlay). */
 	int32 GetRopeId() const { return RopeId; }
+
+	UEgGravityComponent* GetGravityComponent() const { return Gravity; }
 
 	/** Rest length (cm). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Rope", meta = (ClampMin = "20.0"))
@@ -72,9 +77,14 @@ private:
 	void GetLayout(TArray<FVector>& OutPath, UEgHandleComponent*& OutStartTie, UEgHandleComponent*& OutEndTie) const;
 	int32 GetSegmentCount() const;
 	void DrawSegments(const TArray<FVector>& Points);
+	void HandleGravityChanged(UEgGravityComponent* ChangedGravity, const FVector& NewGravity);
 
 	UPROPERTY(VisibleAnywhere, Category = "Evergarden")
 	TObjectPtr<UInstancedStaticMeshComponent> Segments;
+
+	/** This rope's own down. */
+	UPROPERTY(VisibleAnywhere, Category = "Evergarden")
+	TObjectPtr<UEgGravityComponent> Gravity;
 
 	int32 RopeId = INDEX_NONE;
 };

@@ -3,11 +3,17 @@
 #include "Character/EgCharacter.h"
 #include "Character/EgCharacterMovementComponent.h"
 #include "Core/EgInputConfig.h"
+#include "Core/EgPlayerController.h"
+#include "Gravity/EgGravityComponent.h"
+#include "Tether/EgTetherSolver.h"
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/Engine.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
 #include "GameFramework/PlayerController.h"
@@ -41,6 +47,7 @@ AEgCharacter::AEgCharacter(const FObjectInitializer& ObjectInitializer)
 	Camera->bUsePawnControlRotation = false;
 
 	Hands = CreateDefaultSubobject<UEgHandsComponent>(TEXT("Hands"));
+	Gravity = CreateDefaultSubobject<UEgGravityComponent>(TEXT("Gravity"));
 
 	// Grey-box body: engine basic shapes, no collision (the capsule collides).
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> CylinderMesh(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
@@ -122,6 +129,11 @@ void AEgCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompone
 	Input->BindAction(Config->SqueezeLeft, ETriggerEvent::Completed, this, &AEgCharacter::StopSqueezeLeft);
 	Input->BindAction(Config->SqueezeRight, ETriggerEvent::Triggered, this, &AEgCharacter::SqueezeRight);
 	Input->BindAction(Config->SqueezeRight, ETriggerEvent::Completed, this, &AEgCharacter::StopSqueezeRight);
+
+	Input->BindAction(Config->GravityToLookedAtSurface, ETriggerEvent::Started, this, &AEgCharacter::GravityToLookedAtSurface);
+	Input->BindAction(Config->GravityShareWithLookedAt, ETriggerEvent::Started, this, &AEgCharacter::GravityShareWithLookedAt);
+	Input->BindAction(Config->GravityResetMine, ETriggerEvent::Started, this, &AEgCharacter::GravityResetMine);
+	Input->BindAction(Config->GravityResetAll, ETriggerEvent::Started, this, &AEgCharacter::GravityResetAll);
 }
 
 void AEgCharacter::Move(const FInputActionValue& Value)
@@ -132,10 +144,21 @@ void AEgCharacter::Move(const FInputActionValue& Value)
 		return;
 	}
 
-	// Camera-relative, flattened onto the ground. Milestone 2 makes this gravity-relative.
-	const FRotator Yaw(0.f, Controller->GetControlRotation().Yaw, 0.f);
-	AddMovementInput(FRotationMatrix(Yaw).GetUnitAxis(EAxis::X), Axis.Y);
-	AddMovementInput(FRotationMatrix(Yaw).GetUnitAxis(EAxis::Y), Axis.X);
+	// Camera-relative, flat on our own floor (whatever way our gravity points).
+	FVector Forward;
+	FVector Right;
+	if (const AEgPlayerController* PC = Cast<AEgPlayerController>(Controller))
+	{
+		PC->GetGroundAxes(Forward, Right);
+	}
+	else
+	{
+		const FRotator Yaw(0.f, Controller->GetControlRotation().Yaw, 0.f);
+		Forward = FRotationMatrix(Yaw).GetUnitAxis(EAxis::X);
+		Right = FRotationMatrix(Yaw).GetUnitAxis(EAxis::Y);
+	}
+	AddMovementInput(Forward, Axis.Y);
+	AddMovementInput(Right, Axis.X);
 }
 
 void AEgCharacter::Look(const FInputActionValue& Value)
@@ -154,3 +177,135 @@ void AEgCharacter::StopReachLeft()  { Hands->SetReachInput(EEgHandSide::Left, 0.
 void AEgCharacter::StopReachRight() { Hands->SetReachInput(EEgHandSide::Right, 0.f); }
 void AEgCharacter::StopSqueezeLeft()  { Hands->SetSqueezeInput(EEgHandSide::Left, 0.f); }
 void AEgCharacter::StopSqueezeRight() { Hands->SetSqueezeInput(EEgHandSide::Right, 0.f); }
+
+// ------------------------------------------------------------------------------------------------
+// Gravity test tools. Stand-ins for portals: they only call SetGravityDirection on a thing's
+// own gravity, which is all a portal crossing will do.
+
+namespace EgGravityTools
+{
+	/** A rope counts as looked at if the view passes this close to it (cm). */
+	static constexpr float RopePickRadius = 40.f;
+
+	static void Say(const FString& Message)
+	{
+		if (GEngine)
+		{
+			GEngine->AddOnScreenDebugMessage(-1, 3.f, FColor::Cyan, Message);
+		}
+		UE_LOG(LogTemp, Log, TEXT("%s"), *Message);
+	}
+}
+
+bool AEgCharacter::TraceView(FHitResult& OutHit, FVector& OutStart, FVector& OutEnd) const
+{
+	const UWorld* World = GetWorld();
+	if (!World || !Camera)
+	{
+		return false;
+	}
+	OutStart = Camera->GetComponentLocation();
+	OutEnd = OutStart + GetControlRotation().Vector() * GravityToolRange;
+
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(EgGravityTool), /*bTraceComplex*/ false, this);
+	return World->LineTraceSingleByChannel(OutHit, OutStart, OutEnd, ECC_Visibility, Params);
+}
+
+void AEgCharacter::GravityToLookedAtSurface()
+{
+	FHitResult Hit;
+	FVector Start;
+	FVector End;
+	if (!Gravity || !TraceView(Hit, Start, End))
+	{
+		EgGravityTools::Say(TEXT("Gravity: no surface in view"));
+		return;
+	}
+	Gravity->SetGravityDirection(-Hit.ImpactNormal);
+	EgGravityTools::Say(FString::Printf(TEXT("Gravity: my down is now into %s"), *GetNameSafe(Hit.GetActor())));
+}
+
+void AEgCharacter::GravityShareWithLookedAt()
+{
+	if (!Gravity)
+	{
+		return;
+	}
+
+	FHitResult Hit;
+	FVector Start;
+	FVector End;
+	const bool bHit = TraceView(Hit, Start, End);
+	if (bHit)
+	{
+		End = Hit.ImpactPoint;
+	}
+
+	// Ropes have no collision, so look for the one the view passes closest to (before any wall).
+	UEgGravityComponent* Target = nullptr;
+	float BestDist = EgGravityTools::RopePickRadius;
+	if (const UEgTetherSolver* Solver = UEgTetherSolver::Get(this))
+	{
+		for (const TPair<int32, FEgRopeState>& Pair : Solver->GetRopes())
+		{
+			const TArray<FEgRopeParticle>& P = Pair.Value.Particles;
+			UEgGravityComponent* RopeGravity = UEgGravityComponent::FindOn(Pair.Value.Owner.Get());
+			if (!RopeGravity)
+			{
+				continue;
+			}
+			for (int32 I = 0; I + 1 < P.Num(); ++I)
+			{
+				FVector OnView;
+				FVector OnRope;
+				FMath::SegmentDistToSegmentSafe(Start, End, P[I].Position, P[I + 1].Position, OnView, OnRope);
+				const float Dist = FVector::Dist(OnView, OnRope);
+				if (Dist < BestDist)
+				{
+					BestDist = Dist;
+					Target = RopeGravity;
+				}
+			}
+		}
+	}
+
+	if (!Target && bHit)
+	{
+		Target = UEgGravityComponent::FindOn(Hit.GetActor());
+	}
+
+	if (!Target || Target == Gravity)
+	{
+		EgGravityTools::Say(TEXT("Gravity: nothing with its own gravity in view"));
+		return;
+	}
+	Target->SetGravityDirection(Gravity->GetGravityDirection());
+	EgGravityTools::Say(FString::Printf(TEXT("Gravity: %s now falls my way"), *GetNameSafe(Target->GetOwner())));
+}
+
+void AEgCharacter::GravityResetMine()
+{
+	if (Gravity)
+	{
+		Gravity->SetGravityDirection(UEgGravityComponent::GetWorldGravity(this));
+		EgGravityTools::Say(TEXT("Gravity: my down is back to normal"));
+	}
+}
+
+void AEgCharacter::GravityResetAll()
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+	const FVector Down = UEgGravityComponent::GetWorldGravity(this);
+	for (TActorIterator<AActor> It(World); It; ++It)
+	{
+		if (UEgGravityComponent* ThingGravity = UEgGravityComponent::FindOn(*It))
+		{
+			ThingGravity->SetGravityDirection(Down);
+		}
+	}
+	EgGravityTools::Say(TEXT("Gravity: everything's down is back to normal"));
+}

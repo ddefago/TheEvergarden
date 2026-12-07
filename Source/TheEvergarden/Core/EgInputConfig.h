@@ -34,6 +34,12 @@ public:
 	UPROPERTY(Transient) TObjectPtr<UInputAction> SqueezeLeft;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> SqueezeRight;
 
+	// Gravity test tools (stand-ins until portals exist).
+	UPROPERTY(Transient) TObjectPtr<UInputAction> GravityToLookedAtSurface;
+	UPROPERTY(Transient) TObjectPtr<UInputAction> GravityShareWithLookedAt;
+	UPROPERTY(Transient) TObjectPtr<UInputAction> GravityResetMine;
+	UPROPERTY(Transient) TObjectPtr<UInputAction> GravityResetAll;
+
 private:
 	void Build();
 };

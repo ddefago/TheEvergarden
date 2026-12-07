@@ -7,6 +7,7 @@
 #include "EgCrate.generated.h"
 
 class UEgHandleComponent;
+class UEgGravityComponent;
 class UStaticMeshComponent;
 
 /**
@@ -16,6 +17,9 @@ class UStaticMeshComponent;
  * handles is the same tether as a hand on an anchor, and the tether solver shares each pull
  * between you and the crate by weight (see UEgTetherSolver). Walk away and it follows; squeeze
  * and it comes to you; tie a rope to it and haul.
+ *
+ * It falls its own way (its Gravity component). Set Gravity > Direction in the Details panel to
+ * place a crate that rests on a wall or the ceiling.
  */
 UCLASS()
 class THEEVERGARDEN_API AEgCrate : public AActor
@@ -29,6 +33,8 @@ public:
 
 	/** The handle closest to a world point (for tying a rope to the nearest side). */
 	UEgHandleComponent* FindNearestHandle(const FVector& WorldPoint) const;
+
+	UEgGravityComponent* GetGravityComponent() const { return Gravity; }
 
 	/** Edge length of the cube (cm). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden", meta = (ClampMin = "20.0"))
@@ -54,6 +60,10 @@ protected:
 	/** One per side: +X, -X, +Y, -Y. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Evergarden")
 	TArray<TObjectPtr<UEgHandleComponent>> Handles;
+
+	/** This crate's own down. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Evergarden")
+	TObjectPtr<UEgGravityComponent> Gravity;
 
 	/** Little knobs so you can see the handles. Visual only. */
 	UPROPERTY(VisibleAnywhere, Category = "Evergarden")

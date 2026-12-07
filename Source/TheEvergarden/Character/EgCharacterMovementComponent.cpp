@@ -17,6 +17,46 @@ UEgCharacterMovementComponent::UEgCharacterMovementComponent()
 	Mass = 70.f;
 }
 
+void UEgCharacterMovementComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
+{
+	AlignToGravity(DeltaTime);
+	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+}
+
+void UEgCharacterMovementComponent::AlignToGravity(float DeltaTime)
+{
+	if (!UpdatedComponent || DeltaTime <= 0.f)
+	{
+		return;
+	}
+
+	const FQuat Current = UpdatedComponent->GetComponentQuat();
+	const FVector CurrentUp = Current.GetUpVector();
+	const FVector TargetUp = -GetGravityDirection();
+
+	const float Cos = FMath::Clamp(FVector::DotProduct(CurrentUp, TargetUp), -1.f, 1.f);
+	if (Cos > 0.99999f)
+	{
+		return;
+	}
+
+	// Turn about the shortest axis. Straight upside down has none: go head over heels.
+	FVector Axis = FVector::CrossProduct(CurrentUp, TargetUp);
+	if (Axis.SizeSquared() < UE_KINDA_SMALL_NUMBER)
+	{
+		Axis = Current.GetRightVector();
+	}
+	Axis.Normalize();
+
+	const float Angle = FMath::Acos(Cos);
+	const float Step = FMath::Min(Angle, FMath::DegreesToRadians(GravityAlignRate) * DeltaTime);
+	const FQuat NewRotation = (FQuat(Axis, Step) * Current).GetNormalized();
+
+	// Turning in place. If it pokes the capsule into a wall, the next move pushes it back out.
+	FHitResult Hit;
+	SafeMoveUpdatedComponent(FVector::ZeroVector, NewRotation, /*bSweep*/ false, Hit, ETeleportType::None);
+}
+
 void UEgCharacterMovementComponent::OnMovementUpdated(float DeltaSeconds, const FVector& OldLocation, const FVector& OldVelocity)
 {
 	Super::OnMovementUpdated(DeltaSeconds, OldLocation, OldVelocity);
