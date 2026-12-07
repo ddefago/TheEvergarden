@@ -3,6 +3,7 @@
 #include "Tether/EgTetherSolver.h"
 #include "Tether/EgHandleComponent.h"
 #include "Gravity/EgGravityComponent.h"
+#include "Portal/EgPortal.h"
 #include "Components/PrimitiveComponent.h"
 #include "Components/SceneComponent.h"
 #include "GameFramework/Character.h"
@@ -538,6 +539,13 @@ void UEgTetherSolver::Step(float DeltaTime)
 
 		float MaxLength = 0.f;
 
+		/**
+		 * For a hand holding something on the other side of a doorway: carries B's position to
+		 * A's side, so the link is measured straight through the doorway. Never set with Via.
+		 */
+		FTransform BToA = FTransform::Identity;
+		bool bThroughPortal = false;
+
 		int32 NumPoints() const { return Via.Num() + 2; }
 		const FPoint& GetPoint(int32 K) const { return K == 0 ? A : (K == Via.Num() + 1 ? B : Via[K - 1]); }
 	};
@@ -654,6 +662,11 @@ void UEgTetherSolver::Step(float DeltaTime)
 		Link.A = MakePoint(Tether.Body.Get(), Tether.GetBodyPoint());
 		Link.B = MakePoint(Handle, Handle->GetGripLocation());
 		Link.MaxLength = Tether.MaxLength;
+		if (!Tether.PortalPath.IsEmpty())
+		{
+			Link.BToA = Tether.PortalPath.GetBToA();
+			Link.bThroughPortal = true;
+		}
 		Links.Add(Link);
 	}
 
@@ -809,6 +822,13 @@ void UEgTetherSolver::Step(float DeltaTime)
 	}
 
 	// Path of a link this iteration: total length, and the unit direction of each straight piece.
+	// A link's point K, on A's side of any doorway the link runs through.
+	auto LinkPointPosition = [&](const FLink& Link, int32 K) -> FVector
+	{
+		const FVector P = PointPosition(Link.GetPoint(K));
+		return Link.bThroughPortal && K == Link.NumPoints() - 1 ? Link.BToA.TransformPosition(P) : P;
+	};
+
 	auto MeasureLink = [&](const FLink& Link, TArray<FVector, TInlineAllocator<8>>& OutDirs) -> float
 	{
 		OutDirs.Reset();
@@ -816,7 +836,7 @@ void UEgTetherSolver::Step(float DeltaTime)
 		FVector Prev = PointPosition(Link.A);
 		for (int32 K = 1; K < Link.NumPoints(); ++K)
 		{
-			const FVector Next = PointPosition(Link.GetPoint(K));
+			const FVector Next = LinkPointPosition(Link, K);
 			const FVector D = Next - Prev;
 			const float Len = D.Size();
 			OutDirs.Add(Len > UE_KINDA_SMALL_NUMBER ? D / Len : FVector::ZeroVector);
@@ -867,7 +887,7 @@ void UEgTetherSolver::Step(float DeltaTime)
 				continue;
 			}
 
-			const FVector Delta = PointPosition(Link.B) - PointPosition(Link.A);
+			const FVector Delta = LinkPointPosition(Link, 1) - PointPosition(Link.A);
 			const float Dist = Delta.Size();
 			if (Dist <= Link.MaxLength + UE_KINDA_SMALL_NUMBER)
 			{
@@ -882,7 +902,8 @@ void UEgTetherSolver::Step(float DeltaTime)
 			}
 			const FVector Correction = Delta * ((Dist - Link.MaxLength) / Dist / W);
 			MovePoint(Link.A, Correction * WA);
-			MovePoint(Link.B, -Correction * WB);
+			// Through a doorway, B's share is turned back to B's own side.
+			MovePoint(Link.B, Link.BToA.InverseTransformVectorNoScale(-Correction * WB));
 			bAnyStretched = true;
 		}
 		if (!bAnyStretched)
@@ -926,7 +947,8 @@ void UEgTetherSolver::Step(float DeltaTime)
 			continue;
 		}
 
-		auto Record = [&](const FPoint& Self, const FPoint& Other, const FVector& Dir)
+		// OtherToSelf turns the partner's velocity onto this end's side of any doorway between them.
+		auto Record = [&](const FPoint& Self, const FPoint& Other, const FVector& Dir, const FQuat& OtherToSelf)
 		{
 			if (Self.Body == INDEX_NONE || !Bodies[Self.Body].bCharacter)
 			{
@@ -936,14 +958,17 @@ void UEgTetherSolver::Step(float DeltaTime)
 			Taut.Direction = Dir;
 			if (Other.Body != INDEX_NONE && Bodies[Other.Body].Physics)
 			{
-				Taut.PartnerVelocity = Bodies[Other.Body].Velocity + Bodies[Other.Body].Delta / Dt;
+				Taut.PartnerVelocity = OtherToSelf.RotateVector(Bodies[Other.Body].Velocity + Bodies[Other.Body].Delta / Dt);
 			}
 			BodyResults.FindOrAdd(Bodies[Self.Body].Key).TautLinks.Add(Taut);
 		};
 
 		// Each end is held back toward its neighbour on the path (the nearest corner, if bent).
-		Record(Link.A, Link.GetPoint(1), Dirs[0]);
-		Record(Link.B, Link.GetPoint(Link.NumPoints() - 2), -Dirs.Last());
+		// Directions are measured on A's side; B's is turned back to its own side of a doorway.
+		const FQuat BToARotation = Link.BToA.GetRotation();
+		Record(Link.A, Link.GetPoint(1), Dirs[0], Link.NumPoints() == 2 ? BToARotation : FQuat::Identity);
+		Record(Link.B, Link.GetPoint(Link.NumPoints() - 2), BToARotation.Inverse().RotateVector(-Dirs.Last()),
+			Link.NumPoints() == 2 ? BToARotation.Inverse() : FQuat::Identity);
 	}
 
 	// ---- Light layer: rope particles -----------------------------------------------------------
@@ -1664,6 +1689,67 @@ bool UEgTetherSolver::IsRopeDisturbed(const FEgRopeState& Rope) const
 
 // ------------------------------------------------------------------------------------------------
 
+// ------------------------------------------------------------------------------------------------
+// Doorways
+
+void UEgTetherSolver::NotifyPortalCrossing(const AActor* Actor, AEgPortal* Portal)
+{
+	if (!Actor || !Portal)
+	{
+		return;
+	}
+	for (TPair<int32, FEgTether>& Pair : Tethers)
+	{
+		FEgTether& Tether = Pair.Value;
+		if (Tether.IsRopeGrip())
+		{
+			continue; // ropes don't go through doorways yet; hands let go of them first
+		}
+		const USceneComponent* Body = Tether.Body.Get();
+		const UEgHandleComponent* Handle = Tether.Handle.Get();
+		if (Body && Body->GetOwner() == Actor)
+		{
+			Tether.PortalPath.OnACrossed(Portal);
+		}
+		if (Handle && Handle->GetOwner() == Actor)
+		{
+			Tether.PortalPath.OnBCrossed(Portal);
+		}
+	}
+}
+
+bool UEgTetherSolver::IsPortalInUse(const AEgPortal* Portal) const
+{
+	for (const TPair<int32, FEgTether>& Pair : Tethers)
+	{
+		if (Pair.Value.PortalPath.Uses(Portal))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+bool UEgTetherSolver::IsTiedToRope(const AActor* Actor) const
+{
+	if (!Actor)
+	{
+		return false;
+	}
+	for (const TPair<int32, FEgRopeState>& Pair : Ropes)
+	{
+		for (const EEgRopeEnd End : { EEgRopeEnd::Start, EEgRopeEnd::End })
+		{
+			const UEgHandleComponent* Tie = Pair.Value.GetTie(End);
+			if (Tie && Tie->GetOwner() == Actor)
+			{
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 void UEgTetherSolver::PruneInvalid()
 {
 	Handles.RemoveAll([](const TWeakObjectPtr<UEgHandleComponent>& H) { return !H.IsValid(); });
@@ -1679,7 +1765,7 @@ void UEgTetherSolver::PruneInvalid()
 	for (auto It = Tethers.CreateIterator(); It; ++It)
 	{
 		const FEgTether& Tether = It.Value();
-		if (!Tether.IsValid() || (Tether.IsRopeGrip() && !Ropes.Contains(Tether.RopeId)))
+		if (!Tether.IsValid() || (Tether.IsRopeGrip() && !Ropes.Contains(Tether.RopeId)) || !Tether.PortalPath.IsValid())
 		{
 			It.RemoveCurrent();
 		}
@@ -1703,7 +1789,8 @@ void UEgTetherSolver::DrawDebug() const
 		FVector B = FVector::ZeroVector;
 		if (const UEgHandleComponent* Handle = Tether.Handle.Get())
 		{
-			B = Handle->GetGripLocation();
+			// Through a doorway: draw it where it would be on the body's side.
+			B = Tether.PortalPath.IsEmpty() ? Handle->GetGripLocation() : Tether.PortalPath.GetBToA().TransformPosition(Handle->GetGripLocation());
 		}
 		else if (const FEgRopeState* Rope = Ropes.Find(Tether.RopeId))
 		{

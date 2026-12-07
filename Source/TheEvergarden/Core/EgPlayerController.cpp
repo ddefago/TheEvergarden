@@ -1,8 +1,22 @@
 // The Evergarden
 
 #include "Core/EgPlayerController.h"
+#include "Core/EgPlayerCameraManager.h"
 #include "Camera/PlayerCameraManager.h"
 #include "GameFramework/Pawn.h"
+
+AEgPlayerController::AEgPlayerController()
+{
+	PlayerCameraManagerClass = AEgPlayerCameraManager::StaticClass();
+}
+
+void AEgPlayerController::ApplyPortalRotation(const FQuat& Rotation)
+{
+	GravityBasis = (Rotation * GravityBasis).GetNormalized();
+	SetControlRotation((GravityBasis * RelativeView.Quaternion()).Rotator());
+	LastWrittenControlRotation = GetControlRotation();
+	bHasWritten = true;
+}
 
 void AEgPlayerController::UpdateRotation(float DeltaTime)
 {

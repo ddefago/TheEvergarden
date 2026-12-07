@@ -4,8 +4,10 @@
 
 #include "CoreMinimal.h"
 #include "Subsystems/WorldSubsystem.h"
+#include "Portal/EgPortalPath.h"
 #include "EgTetherSolver.generated.h"
 
+class AEgPortal;
 class UEgHandleComponent;
 class UPrimitiveComponent;
 struct FCollisionQueryParams;
@@ -45,6 +47,12 @@ struct FEgTether
 
 	/** Current allowed distance in cm. Hands shorten it to squeeze. */
 	float MaxLength = 0.f;
+
+	/**
+	 * Doorways between the body (A) and what it holds (B), when one of them has gone through a
+	 * doorway since the hand closed. The tether is measured straight through them.
+	 */
+	FEgPortalPath PortalPath;
 
 	bool IsRopeGrip() const { return RopeId != INDEX_NONE; }
 	bool IsValid() const { return Body.IsValid() && (Handle.IsValid() || IsRopeGrip()); }
@@ -228,6 +236,17 @@ public:
 
 	/** Tethers on Body that ended this frame's solve pulled tight. */
 	void GetTautLinks(const USceneComponent* Body, TArray<FEgTautLink>& OutLinks) const;
+
+	// Doorways
+
+	/** An actor just went through Portal: tethers held by it, or holding onto it, now run through that doorway. */
+	void NotifyPortalCrossing(const AActor* Actor, AEgPortal* Portal);
+
+	/** Does any tether run through this doorway (either end)? A doorway can't close on it. */
+	bool IsPortalInUse(const AEgPortal* Portal) const;
+
+	/** Is a rope tied to one of this actor's handles? Such things don't go through doorways yet. */
+	bool IsTiedToRope(const AActor* Actor) const;
 
 	/** Points every Spacing cm along a polyline (continuing straight past its end). Used for rope layout and previews. */
 	static void LayOutAlongPath(const TArray<FVector>& Path, float Spacing, int32 Segments, TArray<FVector>& OutPoints);

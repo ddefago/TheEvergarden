@@ -55,6 +55,7 @@ void UEgInputConfig::Build()
 	GravityShareWithLookedAt = MakeAction(this, TEXT("IA_GravityShareWithLookedAt"), EInputActionValueType::Boolean);
 	GravityResetMine = MakeAction(this, TEXT("IA_GravityResetMine"), EInputActionValueType::Boolean);
 	GravityResetAll  = MakeAction(this, TEXT("IA_GravityResetAll"), EInputActionValueType::Boolean);
+	ToggleDoorway    = MakeAction(this, TEXT("IA_ToggleDoorway"), EInputActionValueType::Boolean);
 
 	Mapping = NewObject<UInputMappingContext>(this, TEXT("IMC_Evergarden"), RF_Transient);
 	UInputMappingContext* C = Mapping;
@@ -113,4 +114,8 @@ void UEgInputConfig::Build()
 	C->MapKey(GravityResetMine, EKeys::R);
 	C->MapKey(GravityResetAll, EKeys::Gamepad_DPad_Left);
 	C->MapKey(GravityResetAll, EKeys::T);
+
+	// Doorways: Y on the gamepad, F on the keyboard.
+	C->MapKey(ToggleDoorway, EKeys::Gamepad_FaceButton_Top);
+	C->MapKey(ToggleDoorway, EKeys::F);
 }

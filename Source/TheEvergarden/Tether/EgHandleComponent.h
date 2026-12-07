@@ -6,6 +6,11 @@
 #include "Components/SceneComponent.h"
 #include "EgHandleComponent.generated.h"
 
+class UEgHandleComponent;
+
+/** A hand holding this handle squeezed it all the way (fires once per full squeeze). */
+DECLARE_MULTICAST_DELEGATE_OneParam(FEgHandleSqueezedSignature, UEgHandleComponent* /*Handle*/);
+
 /**
  * An attachment point a hand can grasp.
  *
@@ -33,6 +38,12 @@ public:
 	bool bEnabled = true;
 
 	FVector GetGripLocation() const { return GetComponentLocation(); }
+
+	/**
+	 * A hand holding this handle squeezed it fully. Lets a handle be a lever or a knob: doorway
+	 * knobs open and close their doorway this way.
+	 */
+	FEgHandleSqueezedSignature OnSqueezed;
 
 protected:
 	virtual void BeginPlay() override;

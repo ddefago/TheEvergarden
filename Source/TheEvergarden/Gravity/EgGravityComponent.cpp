@@ -83,6 +83,27 @@ void UEgGravityComponent::SetGravityDirection(const FVector& NewDirection)
 	}
 }
 
+void UEgGravityComponent::RotateGravity(const FQuat& Rotation)
+{
+	const FVector NewDir = Rotation.RotateVector(GetGravityDirection()).GetSafeNormal();
+	if (NewDir.IsNearlyZero())
+	{
+		return;
+	}
+
+	const bool bChanged = FVector::DotProduct(NewDir, GetGravityDirection()) < EgGravity::SameDirectionDot;
+	Direction = NewDir;
+
+	if (HasBegunPlay())
+	{
+		Apply(bChanged, /*bKeepFooting*/ true);
+		if (bChanged)
+		{
+			OnGravityChanged.Broadcast(this, GetGravity());
+		}
+	}
+}
+
 void UEgGravityComponent::BeginPlay()
 {
 	Super::BeginPlay();
@@ -102,7 +123,7 @@ UPrimitiveComponent* UEgGravityComponent::GetSimulatingRoot() const
 	return Root && Root->IsSimulatingPhysics() ? Root : nullptr;
 }
 
-void UEgGravityComponent::Apply(bool bDirectionChanged)
+void UEgGravityComponent::Apply(bool bDirectionChanged, bool bKeepFooting)
 {
 	AActor* Owner = GetOwner();
 	if (!Owner)
@@ -121,7 +142,7 @@ void UEgGravityComponent::Apply(bool bDirectionChanged)
 				Movement->GravityScale = Strength / FMath::Max(FMath::Abs(GetWorldGravity(this).Z), 1.f);
 			}
 			// The old floor isn't under us any more: fall toward the new one.
-			if (bDirectionChanged && Movement->IsMovingOnGround())
+			if (bDirectionChanged && !bKeepFooting && Movement->IsMovingOnGround())
 			{
 				Movement->SetMovementMode(MOVE_Falling);
 			}

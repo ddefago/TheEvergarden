@@ -33,6 +33,9 @@ struct FInputActionValue;
  *   D-pad right / H  the thing I'm looking at (crate, rope) takes my down
  *   D-pad down / R   my down back to normal
  *   D-pad left / T   everything's down back to normal
+ *
+ * Doorways (Docs/Milestone4-Testing.md): walk through. Y / F opens or closes the doorway you
+ * look at (a stand-in for squeezing its knob).
  */
 UCLASS()
 class THEEVERGARDEN_API AEgCharacter : public ACharacter
@@ -44,6 +47,13 @@ public:
 
 	UEgHandsComponent* GetHands() const { return Hands; }
 	UEgGravityComponent* GetGravityComponent() const { return Gravity; }
+	USpringArmComponent* GetCameraBoom() const { return CameraBoom; }
+
+	/**
+	 * Go through a doorway: T carries location and facing to the far side. Velocity, your own
+	 * down, the view and the camera's lag all turn with you; hands keep what they hold.
+	 */
+	void CrossPortal(const FTransform& T);
 
 	/** How far the gravity test tools look for a surface or thing (cm). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Gravity", meta = (ClampMin = "100.0"))
@@ -75,6 +85,7 @@ private:
 	void GravityShareWithLookedAt();
 	void GravityResetMine();
 	void GravityResetAll();
+	void ToggleLookedAtDoorway();
 
 	/** Trace from the camera along the view. */
 	bool TraceView(FHitResult& OutHit, FVector& OutStart, FVector& OutEnd) const;

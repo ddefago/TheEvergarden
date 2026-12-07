@@ -70,6 +70,19 @@ void UEgHandsComponent::ReleaseAll()
 	Release(RightHand);
 }
 
+void UEgHandsComponent::OnOwnerCrossedPortal(const FQuat& Rotation)
+{
+	for (FEgHand* Hand : { &LeftHand, &RightHand })
+	{
+		// Offsets are kept in world space: turn them with the body so a free hand stays put.
+		Hand->OffsetFromShoulder = Rotation.RotateVector(Hand->OffsetFromShoulder);
+		if (Hand->State == EEgHandState::Holding && Hand->HeldRopeId != INDEX_NONE)
+		{
+			Release(*Hand);
+		}
+	}
+}
+
 bool UEgHandsComponent::IsHoldingAnything() const
 {
 	return LeftHand.State == EEgHandState::Holding || RightHand.State == EEgHandState::Holding;
@@ -177,6 +190,21 @@ void UEgHandsComponent::TickHand(FEgHand& Hand, float DeltaTime)
 					S->SetMaxLength(Hand.TetherId, Hand.Length);
 				}
 				Hand.Location = Handle->GetGripLocation();
+
+				// A full squeeze works the handle (a doorway knob opens or closes its doorway).
+				const bool bFullSqueeze = GetSqueezeAmount(Hand) >= TieSqueezeThreshold;
+				if (bFullSqueeze && !Hand.bHandleSqueezeLatched)
+				{
+					Hand.bHandleSqueezeLatched = true;
+					if (UEgHandleComponent* Squeezed = Hand.Held.Get())
+					{
+						Squeezed->OnSqueezed.Broadcast(Squeezed);
+					}
+				}
+				else if (!bFullSqueeze)
+				{
+					Hand.bHandleSqueezeLatched = false;
+				}
 				return;
 			}
 		}

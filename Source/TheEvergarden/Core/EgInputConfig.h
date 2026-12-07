@@ -40,6 +40,9 @@ public:
 	UPROPERTY(Transient) TObjectPtr<UInputAction> GravityResetMine;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> GravityResetAll;
 
+	// Doorways: open or close the one in view (stand-in for squeezing its knob).
+	UPROPERTY(Transient) TObjectPtr<UInputAction> ToggleDoorway;
+
 private:
 	void Build();
 };
