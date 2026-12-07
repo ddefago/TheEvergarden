@@ -10,6 +10,8 @@
 #include "Engine/World.h"
 #include "Engine/Engine.h"
 #include "CollisionQueryParams.h"
+#include "Engine/OverlapResult.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "CoreGlobals.h"
 #include "DrawDebugHelpers.h"
 #include "HAL/IConsoleManager.h"
@@ -20,15 +22,54 @@ static TAutoConsoleVariable<int32> CVarEgTetherDebug(
 	TEXT("Draw tethers and ropes. 0 = off, 1 = tethers, 2 = also every handle and rope particle."),
 	ECVF_Cheat);
 
+static TAutoConsoleVariable<int32> CVarEgRopeWrap(
+	TEXT("eg.Rope.Wrap"),
+	1,
+	TEXT("Measure rope between holders around the corners it bends over (1), or in a straight line (0, the old behaviour)."),
+	ECVF_Cheat);
+
+static TAutoConsoleVariable<int32> CVarEgRopeSelfCollision(
+	TEXT("eg.Rope.SelfCollision"),
+	1,
+	TEXT("Rope collides with itself (1) or passes through itself (0, the old behaviour)."),
+	ECVF_Cheat);
+
 namespace EgSolver
 {
 	/** Gauss-Seidel passes over the heavy constraints (hands, ropes between holders). */
 	static constexpr int32 HeavyIterations = 8;
 
-	/** Rope particles: substep length, cap on substeps, and passes per substep. */
-	static constexpr float RopeMaxSubstep = 1.f / 120.f;
-	static constexpr int32 RopeMaxSubsteps = 4;
-	static constexpr int32 RopeIterations = 12;
+	/**
+	 * Rope particles: substep length, cap on substeps, and passes per substep. The rope is the
+	 * core mechanic and the rest of the game is light, so this is generous on purpose.
+	 */
+	static constexpr float RopeMaxSubstep = 1.f / 240.f;
+	static constexpr int32 RopeMaxSubsteps = 8;
+	static constexpr int32 RopeIterations = 20;
+
+	/**
+	 * After a substep, while any link is longer than its rest length by more than this (cm), run
+	 * extra passes of links + contacts only (hands are soft, length is not), up to this many.
+	 */
+	static constexpr float RopeStretchTolerance = 0.05f;
+	static constexpr int32 RopeStrictPasses = 6;
+
+	/** Rope particles rest this far (cm) outside surfaces, so the next sweep starts clear of them. */
+	static constexpr float RopeSkin = 0.1f;
+
+	/**
+	 * Each rope segment (the straight piece between two particles) is swept with a sphere this
+	 * fraction of the rope radius, to catch corners the segment cuts between its particles.
+	 * Slightly under 1 so a segment lying on a surface its particles rest on doesn't hit it.
+	 */
+	static constexpr float RopeSegmentSweepScale = 0.9f;
+
+	/** A sleeping rope wakes when anything near it moves; it sleeps after this many quiet frames. */
+	static constexpr int32 RopeSleepFrames = 30;
+	static constexpr float RopeSleepSpeed = 1.f; // cm/s: slower than this counts as quiet
+
+	/** Most corners one stretch of rope between two holders can bend around. */
+	static constexpr int32 RopeMaxWrapPivots = 16;
 
 	/** How close (as a fraction of a segment) a particle may get to its neighbour's neighbour. */
 	static constexpr float RopeMinFoldRatio = 1.f;
@@ -47,6 +88,71 @@ namespace EgSolver
 
 	/** Longest frame the solver will integrate in one go (s); hitches are slowed, not exploded. */
 	static constexpr float MaxDeltaTime = 1.f / 20.f;
+}
+
+namespace EgGeometry
+{
+	/** Parameter (0..1) of the point on segment A-B closest to X. */
+	static float ClosestParam(const FVector& A, const FVector& B, const FVector& X)
+	{
+		const FVector AB = B - A;
+		const double LenSq = AB.SizeSquared();
+		return LenSq > UE_KINDA_SMALL_NUMBER ? (float)FMath::Clamp(FVector::DotProduct(X - A, AB) / LenSq, 0.0, 1.0) : 0.f;
+	}
+
+	/** Closest points between segments P1-Q1 and P2-Q2 (Ericson, Real-Time Collision Detection 5.1.9). */
+	static void ClosestPointsOnSegments(const FVector& P1, const FVector& Q1, const FVector& P2, const FVector& Q2,
+		float& OutS, float& OutT, FVector& OutC1, FVector& OutC2)
+	{
+		const FVector D1 = Q1 - P1;
+		const FVector D2 = Q2 - P2;
+		const FVector R = P1 - P2;
+		const double A = D1.SizeSquared();
+		const double E = D2.SizeSquared();
+		const double F = FVector::DotProduct(D2, R);
+		constexpr double Eps = 1e-8;
+
+		double S = 0.0;
+		double T = 0.0;
+		if (A <= Eps && E <= Eps)
+		{
+			// Both are points.
+		}
+		else if (A <= Eps)
+		{
+			T = FMath::Clamp(F / E, 0.0, 1.0);
+		}
+		else
+		{
+			const double C = FVector::DotProduct(D1, R);
+			if (E <= Eps)
+			{
+				S = FMath::Clamp(-C / A, 0.0, 1.0);
+			}
+			else
+			{
+				const double B = FVector::DotProduct(D1, D2);
+				const double Denominator = A * E - B * B;
+				S = Denominator > Eps ? FMath::Clamp((B * F - C * E) / Denominator, 0.0, 1.0) : 0.0;
+				T = (B * S + F) / E;
+				if (T < 0.0)
+				{
+					T = 0.0;
+					S = FMath::Clamp(-C / A, 0.0, 1.0);
+				}
+				else if (T > 1.0)
+				{
+					T = 1.0;
+					S = FMath::Clamp((B - C) / A, 0.0, 1.0);
+				}
+			}
+		}
+
+		OutS = (float)S;
+		OutT = (float)T;
+		OutC1 = P1 + D1 * S;
+		OutC2 = P2 + D2 * T;
+	}
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -274,6 +380,7 @@ void UEgTetherSolver::SetRopeGravity(int32 RopeId, const FVector& Gravity)
 		{
 			Particle.Gravity = Gravity;
 		}
+		Rope->QuietFrames = 0; // a sleeping rope must notice its new down
 	}
 }
 
@@ -340,6 +447,7 @@ void UEgTetherSolver::TieRope(int32 RopeId, EEgRopeEnd End, UEgHandleComponent* 
 
 	const int32 TieIndex = End == EEgRopeEnd::Start ? 0 : 1;
 	Rope->Ties[TieIndex] = Handle;
+	Rope->QuietFrames = 0;
 
 	if (Handle)
 	{
@@ -420,7 +528,18 @@ void UEgTetherSolver::Step(float DeltaTime)
 	{
 		FPoint A;
 		FPoint B;
+
+		/**
+		 * Corners the rope bends around on its way from A to B, in order. Empty for a straight
+		 * link. With corners, the constraint is on the whole bent path: |A-C1| + |C1-C2| + ... +
+		 * |Cn-B| <= MaxLength. Corners on physics objects are pushed by the rope's tension.
+		 */
+		TArray<FPoint, TInlineAllocator<4>> Via;
+
 		float MaxLength = 0.f;
+
+		int32 NumPoints() const { return Via.Num() + 2; }
+		const FPoint& GetPoint(int32 K) const { return K == 0 ? A : (K == Via.Num() + 1 ? B : Via[K - 1]); }
 	};
 
 	TArray<FBody> Bodies;
@@ -549,10 +668,51 @@ void UEgTetherSolver::Step(float DeltaTime)
 		const USceneComponent* Holder = nullptr;
 	};
 
+	const bool bWrap = CVarEgRopeWrap.GetValueOnGameThread() != 0;
+	TArray<FEgWrapPivot> Pivots;
+
 	for (const TPair<int32, FEgRopeState>& RopePair : Ropes)
 	{
 		const FEgRopeState& Rope = RopePair.Value;
 		TArray<FLoadPoint, TInlineAllocator<6>> Loads;
+
+		// Line of sight along the rope ignores the rope itself and everything holding it (a
+		// rope can't bend around the crate it is tied to, or the character holding it).
+		FCollisionQueryParams WrapParams(SCENE_QUERY_STAT(EgRopeWrap), /*bTraceComplex*/ false, Rope.Owner.Get());
+		for (const EEgRopeEnd End : { EEgRopeEnd::Start, EEgRopeEnd::End })
+		{
+			if (const UEgHandleComponent* Tie = Rope.GetTie(End))
+			{
+				WrapParams.AddIgnoredActor(Tie->GetOwner());
+			}
+		}
+		for (const TPair<int32, FEgTether>& Pair : Tethers)
+		{
+			if (Pair.Value.RopeId == RopePair.Key && Pair.Value.Body.IsValid())
+			{
+				WrapParams.AddIgnoredActor(Pair.Value.Body->GetOwner());
+			}
+		}
+
+		// A link between whatever holds the rope at distance From (A) and at distance To (B).
+		// The rope between them may bend around corners; the link then follows the bends, so
+		// pulling a rope over a ledge or around a pillar measures it the way it actually runs.
+		auto AddRopeLink = [&](const FPoint& A, const FPoint& B, float MaxLength, float From, float To)
+		{
+			FLink Link;
+			Link.A = A;
+			Link.B = B;
+			Link.MaxLength = MaxLength;
+			if (bWrap)
+			{
+				FindWrapPivots(Rope, From, To, WrapParams, Pivots);
+				for (const FEgWrapPivot& Pivot : Pivots)
+				{
+					Link.Via.Add(MakePoint(Pivot.Component, Pivot.Location));
+				}
+			}
+			Links.Add(MoveTemp(Link));
+		};
 
 		for (const EEgRopeEnd End : { EEgRopeEnd::Start, EEgRopeEnd::End })
 		{
@@ -594,11 +754,7 @@ void UEgTetherSolver::Step(float DeltaTime)
 			{
 				continue; // both hands of the same body: the rope between them pulls on nothing
 			}
-			FLink Link;
-			Link.A = A.Point;
-			Link.B = B.Point;
-			Link.MaxLength = A.Reach + B.Reach + (B.Distance - A.Distance);
-			Links.Add(Link);
+			AddRopeLink(A.Point, B.Point, A.Reach + B.Reach + (B.Distance - A.Distance), A.Distance, B.Distance);
 		}
 
 		// Hands letting the rope run through their fingers. The rope can slide until the hand
@@ -640,24 +796,37 @@ void UEgTetherSolver::Step(float DeltaTime)
 			if (Below)
 			{
 				// Rope can run out toward the end (or toward the next holder above).
+				// It bends around whatever the rope between the holder and the hand bends around.
 				const float Free = (Above ? Above->Distance : Rope.Length) - Below->Distance;
-				FLink Link;
-				Link.A = Below->Point;
-				Link.B = Shoulder;
-				Link.MaxLength = Below->Reach + Tether.MaxLength + Free;
-				Links.Add(Link);
+				AddRopeLink(Below->Point, Shoulder, Below->Reach + Tether.MaxLength + Free, Below->Distance, S);
 			}
 			if (Above)
 			{
 				const float Free = Above->Distance - (Below ? Below->Distance : 0.f);
-				FLink Link;
-				Link.A = Above->Point;
-				Link.B = Shoulder;
-				Link.MaxLength = Above->Reach + Tether.MaxLength + Free;
-				Links.Add(Link);
+				AddRopeLink(Shoulder, Above->Point, Above->Reach + Tether.MaxLength + Free, S, Above->Distance);
 			}
 		}
 	}
+
+	// Path of a link this iteration: total length, and the unit direction of each straight piece.
+	auto MeasureLink = [&](const FLink& Link, TArray<FVector, TInlineAllocator<8>>& OutDirs) -> float
+	{
+		OutDirs.Reset();
+		float Length = 0.f;
+		FVector Prev = PointPosition(Link.A);
+		for (int32 K = 1; K < Link.NumPoints(); ++K)
+		{
+			const FVector Next = PointPosition(Link.GetPoint(K));
+			const FVector D = Next - Prev;
+			const float Len = D.Size();
+			OutDirs.Add(Len > UE_KINDA_SMALL_NUMBER ? D / Len : FVector::ZeroVector);
+			Length += Len;
+			Prev = Next;
+		}
+		return Length;
+	};
+	TArray<FVector, TInlineAllocator<8>> Dirs;
+	TArray<FVector, TInlineAllocator<8>> Gradients;
 
 	// Gauss-Seidel: project each stretched link in turn, split by inverse mass.
 	for (int32 Iter = 0; Iter < HeavyIterations; ++Iter)
@@ -665,6 +834,39 @@ void UEgTetherSolver::Step(float DeltaTime)
 		bool bAnyStretched = false;
 		for (const FLink& Link : Links)
 		{
+			if (Link.Via.Num() > 0)
+			{
+				// Bent link. The gradient of the path length at each point is the difference of
+				// the directions of the pieces either side of it: ends are pulled toward their
+				// nearest corner, a movable corner is pushed along the bisector of the bend.
+				const float Length = MeasureLink(Link, Dirs);
+				if (Length <= Link.MaxLength + UE_KINDA_SMALL_NUMBER)
+				{
+					continue;
+				}
+				const int32 Count = Link.NumPoints();
+				Gradients.Reset();
+				float Denominator = 0.f;
+				for (int32 K = 0; K < Count; ++K)
+				{
+					const FVector G = (K > 0 ? Dirs[K - 1] : FVector::ZeroVector) - (K < Count - 1 ? Dirs[K] : FVector::ZeroVector);
+					Gradients.Add(G);
+					Denominator += PointInvMass(Link.GetPoint(K)) * G.SizeSquared();
+				}
+				if (Denominator <= UE_KINDA_SMALL_NUMBER)
+				{
+					continue;
+				}
+				const float Lambda = (Length - Link.MaxLength) / Denominator;
+				for (int32 K = 0; K < Count; ++K)
+				{
+					const FPoint& Point = Link.GetPoint(K);
+					MovePoint(Point, -Gradients[K] * (Lambda * PointInvMass(Point)));
+				}
+				bAnyStretched = true;
+				continue;
+			}
+
 			const FVector Delta = PointPosition(Link.B) - PointPosition(Link.A);
 			const float Dist = Delta.Size();
 			if (Dist <= Link.MaxLength + UE_KINDA_SMALL_NUMBER)
@@ -706,11 +908,20 @@ void UEgTetherSolver::Step(float DeltaTime)
 	}
 
 	// Record taut links on characters so their movement can drop velocity that would stretch them.
+	DebugWrapPaths.Reset();
 	for (const FLink& Link : Links)
 	{
-		const FVector Delta = PointPosition(Link.B) - PointPosition(Link.A);
-		const float Dist = Delta.Size();
-		if (Dist < Link.MaxLength - TautTolerance || Dist <= UE_KINDA_SMALL_NUMBER)
+		if (Link.Via.Num() > 0)
+		{
+			TArray<FVector>& Path = DebugWrapPaths.AddDefaulted_GetRef();
+			for (int32 K = 0; K < Link.NumPoints(); ++K)
+			{
+				Path.Add(PointPosition(Link.GetPoint(K)));
+			}
+		}
+
+		const float Dist = MeasureLink(Link, Dirs);
+		if (Dist < Link.MaxLength - TautTolerance || Dist <= UE_KINDA_SMALL_NUMBER || Dirs.Num() == 0)
 		{
 			continue;
 		}
@@ -730,8 +941,9 @@ void UEgTetherSolver::Step(float DeltaTime)
 			BodyResults.FindOrAdd(Bodies[Self.Body].Key).TautLinks.Add(Taut);
 		};
 
-		Record(Link.A, Link.B, Delta / Dist);
-		Record(Link.B, Link.A, -Delta / Dist);
+		// Each end is held back toward its neighbour on the path (the nearest corner, if bent).
+		Record(Link.A, Link.GetPoint(1), Dirs[0]);
+		Record(Link.B, Link.GetPoint(Link.NumPoints() - 2), -Dirs.Last());
 	}
 
 	// ---- Light layer: rope particles -----------------------------------------------------------
@@ -764,6 +976,23 @@ void UEgTetherSolver::Step(float DeltaTime)
 			}
 		}
 
+		// A rope that has been still sleeps until something could move it: a hand, a tie that
+		// moved (a crate it's tied to), or a moving object nearby.
+		if (Rope.QuietFrames >= RopeSleepFrames && Grips.Num() == 0)
+		{
+			bool bWake = false;
+			for (int32 TieIndex = 0; TieIndex < 2 && !bWake && Rope.Particles.Num() > 0; ++TieIndex)
+			{
+				const FVector& EndPosition = TieIndex == 0 ? Rope.Particles[0].Position : Rope.Particles.Last().Position;
+				bWake = TiePositions[TieIndex].IsSet() && FVector::DistSquared(TiePositions[TieIndex].GetValue(), EndPosition) > 0.01f;
+			}
+			if (!bWake && !IsRopeDisturbed(Rope))
+			{
+				continue;
+			}
+			Rope.QuietFrames = 0;
+		}
+
 		SolveRope(Rope, RopePair.Key, Dt, Grips, TiePositions);
 	}
 }
@@ -771,6 +1000,8 @@ void UEgTetherSolver::Step(float DeltaTime)
 void UEgTetherSolver::SolveRope(FEgRopeState& Rope, int32 RopeId, float DeltaTime, const TArray<FEgLightGrip>& Grips, const TOptional<FVector>* TiePositions) const
 {
 	using namespace EgSolver;
+	using namespace EgGeometry;
+	TRACE_CPUPROFILER_EVENT_SCOPE(EgTetherSolver_SolveRope);
 
 	TArray<FEgRopeParticle>& P = Rope.Particles;
 	const int32 Num = P.Num();
@@ -782,6 +1013,7 @@ void UEgTetherSolver::SolveRope(FEgRopeState& Rope, int32 RopeId, float DeltaTim
 
 	const int32 Last = Num - 1;
 	const float Seg = Rope.SegmentLength;
+	const float Radius = Rope.Radius;
 	auto InvMass = [&](int32 I) -> float
 	{
 		return (I == 0 && TiePositions[0].IsSet()) || (I == Last && TiePositions[1].IsSet()) ? 0.f : 1.f;
@@ -792,21 +1024,449 @@ void UEgTetherSolver::SolveRope(FEgRopeState& Rope, int32 RopeId, float DeltaTim
 	ObjectParams.AddObjectTypesToQuery(ECC_WorldDynamic);
 	ObjectParams.AddObjectTypesToQuery(ECC_PhysicsBody);
 	FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(EgRope), /*bTraceComplex*/ false, Rope.Owner.Get());
-	const FCollisionShape Sphere = FCollisionShape::MakeSphere(Rope.Radius);
+	const FCollisionShape Sphere = FCollisionShape::MakeSphere(Radius);
+	const FCollisionShape SegmentSphere = FCollisionShape::MakeSphere(Radius * RopeSegmentSweepScale);
+
+	// Self-collision: segments keep a rope's width apart. Segments this close along the rope are
+	// skipped (they're neighbours; the bend limit keeps them apart).
+	const bool bSelfCollide = CVarEgRopeSelfCollision.GetValueOnGameThread() != 0;
+	const float Thickness = 2.f * Radius;
+	const int32 SelfMinGap = 2 + FMath::CeilToInt(2.f * Thickness / FMath::Max(Seg, 1.f));
 
 	const int32 Substeps = FMath::Clamp(FMath::CeilToInt(DeltaTime / RopeMaxSubstep), 1, RopeMaxSubsteps);
 	const float H = DeltaTime / Substeps;
 
-	TArray<FVector, TInlineAllocator<64>> SubstepStart;
+	TArray<FVector, TInlineAllocator<64>> FrameStart;     // for deciding whether the rope can sleep
+	TArray<FVector, TInlineAllocator<64>> SubstepStart;   // where each particle began this substep
+	TArray<FVector, TInlineAllocator<64>> Safe;           // last position known to be outside every solid
+	TArray<FVector, TInlineAllocator<64>> ContactNormals; // sum of contact normals this substep (for friction)
+	FrameStart.SetNumUninitialized(Num);
 	SubstepStart.SetNumUninitialized(Num);
+	Safe.SetNumUninitialized(Num);
+	ContactNormals.SetNumUninitialized(Num);
+	for (int32 I = 0; I < Num; ++I)
+	{
+		FrameStart[I] = P[I].Position;
+	}
 
+	/**
+	 * A contact found by a sweep, kept as a constraint for the rest of the substep so it is solved
+	 * together with the links instead of fighting them afterwards.
+	 *  - Particle contact (B == INDEX_NONE): particle A stays on the outside of the plane (Point, Normal).
+	 *  - Corner contact: the segment A-B stays at least Offset from the corner Point, measured along Normal.
+	 */
+	struct FContact
+	{
+		int32 A = 0;
+		int32 B = INDEX_NONE;
+		FVector Point = FVector::ZeroVector;
+		FVector Normal = FVector::ZeroVector;
+		float Offset = 0.f;
+	};
+	TArray<FContact> Contacts;
+
+	/** Two segments of the rope near each other, and which side of each other they started the substep on. */
+	struct FSelfPair
+	{
+		int32 I = 0;
+		int32 J = 0;
+		FVector StartNormal = FVector::ZeroVector;
+		float StartDistance = 0.f;
+	};
+	TArray<FSelfPair> SelfPairs;
+
+	// ---- Constraints ----------------------------------------------------------------------------
+
+	// Hands: the rope point each hand holds must stay within the arm's length of its shoulder.
+	// Soft: they come first, so links and contacts win any disagreement.
+	auto SolveGrips = [&]()
+	{
+		for (const FEgLightGrip& Grip : Grips)
+		{
+			const float F = FMath::Clamp(Grip.Distance, 0.f, Rope.Length) / Seg;
+			const int32 I = FMath::Clamp(FMath::FloorToInt(F), 0, Last - 1);
+			const float T = FMath::Clamp(F - I, 0.f, 1.f);
+			const FVector Point = FMath::Lerp(P[I].Position, P[I + 1].Position, T);
+			const FVector D = Point - Grip.Anchor;
+			const float Len = D.Size();
+			if (Len <= Grip.MaxLength || Len <= UE_KINDA_SMALL_NUMBER)
+			{
+				continue;
+			}
+			const float WA = (1.f - T) * InvMass(I);
+			const float WB = T * InvMass(I + 1);
+			const float Denominator = (1.f - T) * WA + T * WB;
+			if (Denominator <= UE_KINDA_SMALL_NUMBER)
+			{
+				continue;
+			}
+			const FVector N = D / Len;
+			const float Lambda = (Len - Grip.MaxLength) / Denominator;
+			P[I].Position -= N * (Lambda * WA);
+			P[I + 1].Position -= N * (Lambda * WB);
+		}
+	};
+
+	// No hairpins: a particle and its neighbour's neighbour stay at least most of a segment apart,
+	// so the rope bends but can't fold flat onto itself.
+	auto SolveFolds = [&]()
+	{
+		for (int32 I = 0; I + 2 < Num; ++I)
+		{
+			const float WA = InvMass(I);
+			const float WB = InvMass(I + 2);
+			const FVector D = P[I + 2].Position - P[I].Position;
+			const float Len = D.Size();
+			const float MinLen = Seg * RopeMinFoldRatio;
+			if (Len >= MinLen || Len <= UE_KINDA_SMALL_NUMBER || WA + WB <= 0.f)
+			{
+				continue;
+			}
+			const FVector Correction = D * ((Len - MinLen) / Len / (WA + WB));
+			P[I].Position += Correction * WA;
+			P[I + 2].Position -= Correction * WB;
+		}
+	};
+
+	// Links: neighbours no farther apart than one segment (slack is fine, stretch is not).
+	// Swept forward then backward so a pull travels the whole rope in one pass either way.
+	auto SolveLinks = [&]()
+	{
+		auto SolveLink = [&](int32 I)
+		{
+			const float WA = InvMass(I);
+			const float WB = InvMass(I + 1);
+			const FVector D = P[I + 1].Position - P[I].Position;
+			const float Len = D.Size();
+			if (Len <= Seg || WA + WB <= 0.f)
+			{
+				return;
+			}
+			const FVector Correction = D * ((Len - Seg) / Len / (WA + WB));
+			P[I].Position += Correction * WA;
+			P[I + 1].Position -= Correction * WB;
+		};
+		for (int32 I = 0; I < Last; ++I)
+		{
+			SolveLink(I);
+		}
+		for (int32 I = Last - 1; I >= 0; --I)
+		{
+			SolveLink(I);
+		}
+	};
+
+	// Long-range limits from each tie: no particle farther from the tie than the rope between
+	// them. Stops a long hanging rope from sagging longer than it is.
+	auto SolveTieRanges = [&]()
+	{
+		for (int32 TieIndex = 0; TieIndex < 2; ++TieIndex)
+		{
+			if (!TiePositions[TieIndex].IsSet())
+			{
+				continue;
+			}
+			const int32 EndIndex = TieIndex == 0 ? 0 : Last;
+			const FVector TiePoint = P[EndIndex].Position;
+			for (int32 I = 0; I < Num; ++I)
+			{
+				if (InvMass(I) == 0.f)
+				{
+					continue;
+				}
+				const float MaxDist = FMath::Abs(I - EndIndex) * Seg;
+				const FVector D = P[I].Position - TiePoint;
+				const float DistSq = D.SizeSquared();
+				if (DistSq > MaxDist * MaxDist)
+				{
+					P[I].Position = TiePoint + D * (MaxDist / FMath::Sqrt(DistSq));
+				}
+			}
+		}
+	};
+
+	auto SolveContacts = [&]()
+	{
+		for (const FContact& C : Contacts)
+		{
+			if (C.B == INDEX_NONE)
+			{
+				if (InvMass(C.A) == 0.f)
+				{
+					continue;
+				}
+				const float Depth = FVector::DotProduct(P[C.A].Position - C.Point, C.Normal);
+				if (Depth < 0.f)
+				{
+					P[C.A].Position -= C.Normal * Depth;
+				}
+				continue;
+			}
+
+			const float T = ClosestParam(P[C.A].Position, P[C.B].Position, C.Point);
+			const FVector Closest = FMath::Lerp(P[C.A].Position, P[C.B].Position, T);
+			const float Gap = FVector::DotProduct(Closest - C.Point, C.Normal) - C.Offset;
+			if (Gap >= 0.f)
+			{
+				continue;
+			}
+			const float WA = (1.f - T) * InvMass(C.A);
+			const float WB = T * InvMass(C.B);
+			const float Denominator = (1.f - T) * WA + T * WB;
+			if (Denominator <= UE_KINDA_SMALL_NUMBER)
+			{
+				continue;
+			}
+			const float Lambda = -Gap / Denominator;
+			P[C.A].Position += C.Normal * (Lambda * WA);
+			P[C.B].Position += C.Normal * (Lambda * WB);
+		}
+	};
+
+	auto SolveSelf = [&]()
+	{
+		for (const FSelfPair& Pair : SelfPairs)
+		{
+			const int32 I = Pair.I;
+			const int32 J = Pair.J;
+			float S = 0.f;
+			float T = 0.f;
+			FVector CA, CB;
+			ClosestPointsOnSegments(P[I].Position, P[I + 1].Position, P[J].Position, P[J + 1].Position, S, T, CA, CB);
+			const FVector D = CA - CB;
+			const float Dist = D.Size();
+
+			// If they started this substep close and are now on opposite sides of each other, one
+			// passed through the other: push it back the way it came, not out the far side.
+			FVector N = FVector::ZeroVector;
+			float Separation = 0.f;
+			const bool bCrossed = !Pair.StartNormal.IsZero() && Pair.StartDistance < Thickness * 2.f
+				&& (Dist <= UE_KINDA_SMALL_NUMBER || FVector::DotProduct(D, Pair.StartNormal) < 0.f);
+			if (bCrossed)
+			{
+				N = Pair.StartNormal;
+				Separation = FVector::DotProduct(D, N);
+			}
+			else if (Dist > UE_KINDA_SMALL_NUMBER)
+			{
+				N = D / Dist;
+				Separation = Dist;
+			}
+			else
+			{
+				continue;
+			}
+			if (Separation >= Thickness)
+			{
+				continue;
+			}
+
+			const float WA0 = (1.f - S) * InvMass(I);
+			const float WA1 = S * InvMass(I + 1);
+			const float WB0 = (1.f - T) * InvMass(J);
+			const float WB1 = T * InvMass(J + 1);
+			const float Denominator = (1.f - S) * WA0 + S * WA1 + (1.f - T) * WB0 + T * WB1;
+			if (Denominator <= UE_KINDA_SMALL_NUMBER)
+			{
+				continue;
+			}
+			const float Lambda = (Thickness - Separation) / Denominator;
+			P[I].Position += N * (Lambda * WA0);
+			P[I + 1].Position += N * (Lambda * WA1);
+			P[J].Position -= N * (Lambda * WB0);
+			P[J + 1].Position -= N * (Lambda * WB1);
+		}
+	};
+
+	// ---- Collision queries ----------------------------------------------------------------------
+
+	auto AddParticleContact = [&](int32 I, const FVector& Point, const FVector& Normal)
+	{
+		FContact Contact;
+		Contact.A = I;
+		Contact.Point = Point;
+		Contact.Normal = Normal;
+		Contacts.Add(Contact);
+		ContactNormals[I] += Normal;
+	};
+
+	// Sweep every particle from its last safe position to where it is now. With bClamp, a
+	// particle that hits something stops there: that is the guarantee nothing ever ends a
+	// substep inside or past a solid. Without it, the hit only becomes a contact plane, so the
+	// particle can still slide along the surface when the constraints are solved.
+	auto SweepParticles = [&](bool bClamp)
+	{
+		for (int32 I = 0; I < Num; ++I)
+		{
+			FEgRopeParticle& Particle = P[I];
+			if (InvMass(I) == 0.f)
+			{
+				Safe[I] = Particle.Position;
+				continue;
+			}
+			if (Particle.Position.ContainsNaN())
+			{
+				Particle.Position = Safe[I];
+				Particle.PrevPosition = Safe[I];
+				continue;
+			}
+
+			FHitResult Hit;
+			if (!World->SweepSingleByObjectType(Hit, Safe[I], Particle.Position, FQuat::Identity, ObjectParams, Sphere, QueryParams))
+			{
+				if (bClamp)
+				{
+					Safe[I] = Particle.Position;
+				}
+				continue;
+			}
+
+			if (Hit.bStartPenetrating)
+			{
+				// Something moved into the rope (a crate): push the particle out of it.
+				const FVector Out = Safe[I] + Hit.Normal * (Hit.PenetrationDepth + RopeSkin);
+				Particle.Position = Out;
+				Safe[I] = Out;
+				AddParticleContact(I, Out, Hit.Normal);
+				continue;
+			}
+
+			const FVector Stop = Hit.Location + Hit.Normal * RopeSkin;
+			AddParticleContact(I, Stop, Hit.Normal);
+			if (bClamp)
+			{
+				Particle.Position = Stop;
+				Safe[I] = Stop;
+			}
+		}
+	};
+
+	// Sweep along every segment: a straight piece between two particles that rest on either side
+	// of a corner would otherwise cut through it. Each hit becomes a corner contact.
+	auto SweepSegments = [&]()
+	{
+		for (int32 I = 0; I < Last; ++I)
+		{
+			const FVector A = P[I].Position;
+			const FVector B = P[I + 1].Position;
+			if (FVector::DistSquared(A, B) < FMath::Square(Radius))
+			{
+				continue; // too short to reach past what its particles already touch
+			}
+			FHitResult Hit;
+			if (!World->SweepSingleByObjectType(Hit, A, B, FQuat::Identity, ObjectParams, SegmentSphere, QueryParams) || Hit.bStartPenetrating)
+			{
+				continue;
+			}
+
+			// Push the segment off the corner sideways (perpendicular to the segment). Prefer the
+			// side the segment was on at the start of the substep, so a segment that swept
+			// across a thin post goes back, not through.
+			const FVector Corner = Hit.ImpactPoint;
+			const FVector Axis = (B - A).GetSafeNormal();
+			auto Sideways = [&Axis](const FVector& V) { return (V - Axis * FVector::DotProduct(V, Axis)).GetSafeNormal(); };
+			const FVector HitSide = Sideways(Hit.Normal);
+			const FVector StartClosest = FMath::Lerp(SubstepStart[I], SubstepStart[I + 1], ClosestParam(SubstepStart[I], SubstepStart[I + 1], Corner));
+			const FVector StartSide = Sideways(StartClosest - Corner);
+			FVector N = HitSide;
+			if (N.IsZero() || (!StartSide.IsZero() && FVector::DotProduct(N, StartSide) < 0.f))
+			{
+				N = StartSide;
+			}
+			if (N.IsZero())
+			{
+				continue;
+			}
+
+			FContact Contact;
+			Contact.A = I;
+			Contact.B = I + 1;
+			Contact.Point = Corner;
+			Contact.Normal = N;
+			Contact.Offset = Radius + RopeSkin;
+			Contacts.Add(Contact);
+			ContactNormals[I] += N;
+			ContactNormals[I + 1] += N;
+		}
+	};
+
+	// Broad phase for self-collision, once per substep: sort segment boxes along X and sweep.
+	// Boxes are padded by half a segment so pairs that drift together during the solve are kept.
+	auto FindSelfPairs = [&]()
+	{
+		SelfPairs.Reset();
+		if (!bSelfCollide || Last <= SelfMinGap)
+		{
+			return;
+		}
+
+		struct FSegmentBox
+		{
+			FBox Box;
+			int32 I = 0;
+		};
+		TArray<FSegmentBox, TInlineAllocator<64>> Boxes;
+		const float Pad = Thickness * 0.5f + Seg * 0.5f;
+		for (int32 I = 0; I < Last; ++I)
+		{
+			FBox Box(ForceInit);
+			Box += P[I].Position;
+			Box += P[I + 1].Position;
+			FSegmentBox& Entry = Boxes.AddDefaulted_GetRef();
+			Entry.Box = Box.ExpandBy(Pad);
+			Entry.I = I;
+		}
+		Boxes.Sort([](const FSegmentBox& L, const FSegmentBox& R) { return L.Box.Min.X < R.Box.Min.X; });
+
+		for (int32 X = 0; X < Boxes.Num(); ++X)
+		{
+			for (int32 Y = X + 1; Y < Boxes.Num() && Boxes[Y].Box.Min.X <= Boxes[X].Box.Max.X; ++Y)
+			{
+				const int32 I = FMath::Min(Boxes[X].I, Boxes[Y].I);
+				const int32 J = FMath::Max(Boxes[X].I, Boxes[Y].I);
+				if (J - I < SelfMinGap || !Boxes[X].Box.Intersect(Boxes[Y].Box))
+				{
+					continue;
+				}
+				FSelfPair Pair;
+				Pair.I = I;
+				Pair.J = J;
+				float S = 0.f;
+				float T = 0.f;
+				FVector CA, CB;
+				ClosestPointsOnSegments(SubstepStart[I], SubstepStart[I + 1], SubstepStart[J], SubstepStart[J + 1], S, T, CA, CB);
+				const FVector D = CA - CB;
+				Pair.StartDistance = D.Size();
+				Pair.StartNormal = Pair.StartDistance > UE_KINDA_SMALL_NUMBER ? D / Pair.StartDistance : FVector::ZeroVector;
+				SelfPairs.Add(Pair);
+			}
+		}
+	};
+
+	auto MeasureStretch = [&]() -> float
+	{
+		float Worst = 0.f;
+		for (int32 I = 0; I < Last; ++I)
+		{
+			Worst = FMath::Max(Worst, FVector::Dist(P[I].Position, P[I + 1].Position) - Seg);
+		}
+		return Worst;
+	};
+
+	// ---- Substeps -------------------------------------------------------------------------------
+
+	float WorstStretch = 0.f;
 	for (int32 Sub = 0; Sub < Substeps; ++Sub)
 	{
+		Contacts.Reset();
+
 		// Integrate. Tied ends glide to where their handle will be by the end of the frame.
 		for (int32 I = 0; I < Num; ++I)
 		{
 			FEgRopeParticle& Particle = P[I];
 			SubstepStart[I] = Particle.Position;
+			Safe[I] = Particle.Position;
+			ContactNormals[I] = FVector::ZeroVector;
 			if (InvMass(I) == 0.f)
 			{
 				const FVector& Target = I == 0 ? TiePositions[0].GetValue() : TiePositions[1].GetValue();
@@ -821,127 +1481,49 @@ void UEgTetherSolver::SolveRope(FEgRopeState& Rope, int32 RopeId, float DeltaTim
 			}
 		}
 
+		// Find what the rope is about to touch, then solve everything together.
+		FindSelfPairs();
+		SweepParticles(/*bClamp*/ false);
+		SweepSegments();
+
 		for (int32 Iter = 0; Iter < RopeIterations; ++Iter)
 		{
-			// Hands: the rope point each hand holds must stay within the arm's length of its shoulder.
-			for (const FEgLightGrip& Grip : Grips)
-			{
-				const float F = FMath::Clamp(Grip.Distance, 0.f, Rope.Length) / Seg;
-				const int32 I = FMath::Clamp(FMath::FloorToInt(F), 0, Last - 1);
-				const float T = FMath::Clamp(F - I, 0.f, 1.f);
-				const FVector Point = FMath::Lerp(P[I].Position, P[I + 1].Position, T);
-				const FVector D = Point - Grip.Anchor;
-				const float Len = D.Size();
-				if (Len <= Grip.MaxLength || Len <= UE_KINDA_SMALL_NUMBER)
-				{
-					continue;
-				}
-				const float WA = (1.f - T) * InvMass(I);
-				const float WB = T * InvMass(I + 1);
-				const float Denominator = (1.f - T) * WA + T * WB;
-				if (Denominator <= UE_KINDA_SMALL_NUMBER)
-				{
-					continue;
-				}
-				const FVector N = D / Len;
-				const float Lambda = (Len - Grip.MaxLength) / Denominator;
-				P[I].Position -= N * (Lambda * WA);
-				P[I + 1].Position -= N * (Lambda * WB);
-			}
-
-			// No hairpins: a particle and its neighbour's neighbour stay at least most of a
-			// segment apart, so the rope bends but can't fold flat onto itself.
-			for (int32 I = 0; I + 2 < Num; ++I)
-			{
-				const float WA = InvMass(I);
-				const float WB = InvMass(I + 2);
-				const FVector D = P[I + 2].Position - P[I].Position;
-				const float Len = D.Size();
-				const float MinLen = Seg * RopeMinFoldRatio;
-				if (Len >= MinLen || Len <= UE_KINDA_SMALL_NUMBER || WA + WB <= 0.f)
-				{
-					continue;
-				}
-				const FVector Correction = D * ((Len - MinLen) / Len / (WA + WB));
-				P[I].Position += Correction * WA;
-				P[I + 2].Position -= Correction * WB;
-			}
-
-			// Links: neighbours no farther apart than one segment (slack is fine, stretch is not).
-			for (int32 I = 0; I < Last; ++I)
-			{
-				const float WA = InvMass(I);
-				const float WB = InvMass(I + 1);
-				const FVector D = P[I + 1].Position - P[I].Position;
-				const float Len = D.Size();
-				if (Len <= Seg || WA + WB <= 0.f)
-				{
-					continue;
-				}
-				const FVector Correction = D * ((Len - Seg) / Len / (WA + WB));
-				P[I].Position += Correction * WA;
-				P[I + 1].Position -= Correction * WB;
-			}
-
-			// Long-range limits from each tie: no particle farther from the tie than the rope
-			// between them. Stops a long hanging rope from sagging longer than it is.
-			for (int32 TieIndex = 0; TieIndex < 2; ++TieIndex)
-			{
-				if (!TiePositions[TieIndex].IsSet())
-				{
-					continue;
-				}
-				const int32 EndIndex = TieIndex == 0 ? 0 : Last;
-				const FVector TiePoint = P[EndIndex].Position;
-				for (int32 I = 0; I < Num; ++I)
-				{
-					if (InvMass(I) == 0.f)
-					{
-						continue;
-					}
-					const float MaxDist = FMath::Abs(I - EndIndex) * Seg;
-					const FVector D = P[I].Position - TiePoint;
-					const float DistSq = D.SizeSquared();
-					if (DistSq > MaxDist * MaxDist)
-					{
-						P[I].Position = TiePoint + D * (MaxDist / FMath::Sqrt(DistSq));
-					}
-				}
-			}
+			SolveGrips();
+			SolveTieRanges();
+			SolveFolds();
+			SolveSelf();
+			SolveContacts();
+			SolveLinks();
 		}
 
-		// Collide with the world: sweep each particle along this substep's path.
+		// Guard: nothing ends the substep inside or past a solid.
+		SweepParticles(/*bClamp*/ true);
+
+		// Strict length: if any link is still stretched (a hand pulling, a guard stop), keep
+		// solving length against the contacts alone until it isn't. Hands give way; the rope doesn't.
+		for (int32 Pass = 0; Pass < RopeStrictPasses && MeasureStretch() > RopeStretchTolerance; ++Pass)
+		{
+			for (int32 Iter = 0; Iter < RopeIterations / 2; ++Iter)
+			{
+				SolveTieRanges();
+				SolveSelf();
+				SolveContacts();
+				SolveLinks();
+			}
+			SweepParticles(/*bClamp*/ true);
+		}
+		WorstStretch = FMath::Max(WorstStretch, MeasureStretch());
+
+		// Friction: particles that touched something keep the sliding part of their motion
+		// (minus friction) and lose the part going into the surface.
 		for (int32 I = 0; I < Num; ++I)
 		{
 			FEgRopeParticle& Particle = P[I];
-			if (InvMass(I) == 0.f)
+			const FVector Normal = ContactNormals[I].GetSafeNormal();
+			if (InvMass(I) == 0.f || Normal.IsZero())
 			{
 				continue;
 			}
-			if (Particle.Position.ContainsNaN())
-			{
-				Particle.Position = SubstepStart[I];
-				Particle.PrevPosition = SubstepStart[I];
-				continue;
-			}
-
-			FHitResult Hit;
-			if (!World->SweepSingleByObjectType(Hit, SubstepStart[I], Particle.Position, FQuat::Identity, ObjectParams, Sphere, QueryParams))
-			{
-				continue;
-			}
-
-			const FVector Normal = Hit.Normal;
-			if (Hit.bStartPenetrating)
-			{
-				Particle.Position = SubstepStart[I] + Normal * (Hit.PenetrationDepth + 0.1f);
-			}
-			else
-			{
-				Particle.Position = Hit.Location + Normal * 0.1f;
-			}
-
-			// Keep the sliding part of the motion (minus friction), drop the part into the surface.
 			const FVector Velocity = Particle.Position - Particle.PrevPosition;
 			const float IntoSurface = FVector::DotProduct(Velocity, Normal);
 			const FVector Tangential = Velocity - Normal * IntoSurface;
@@ -949,6 +1531,135 @@ void UEgTetherSolver::SolveRope(FEgRopeState& Rope, int32 RopeId, float DeltaTim
 			Particle.PrevPosition = Particle.Position - Kept;
 		}
 	}
+
+	Rope.MaxStretch = WorstStretch;
+
+	// Sleep once the rope has been still for a while: it stops costing anything until touched.
+	float MaxMoveSq = 0.f;
+	for (int32 I = 0; I < Num; ++I)
+	{
+		MaxMoveSq = FMath::Max(MaxMoveSq, (float)FVector::DistSquared(P[I].Position, FrameStart[I]));
+	}
+	const float QuietMove = RopeSleepSpeed * DeltaTime;
+	if (MaxMoveSq < QuietMove * QuietMove)
+	{
+		++Rope.QuietFrames;
+		if (Rope.QuietFrames >= RopeSleepFrames)
+		{
+			for (FEgRopeParticle& Particle : P)
+			{
+				Particle.PrevPosition = Particle.Position; // wake up at rest
+			}
+		}
+	}
+	else
+	{
+		Rope.QuietFrames = 0;
+	}
+}
+
+void UEgTetherSolver::FindWrapPivots(const FEgRopeState& Rope, float From, float To, const FCollisionQueryParams& QueryParams, TArray<FEgWrapPivot>& OutPivots) const
+{
+	using namespace EgSolver;
+
+	OutPivots.Reset();
+	UWorld* World = GetWorld();
+	const int32 Num = Rope.Particles.Num();
+	const float Seg = Rope.SegmentLength;
+	if (!World || Num < 2 || Seg <= UE_KINDA_SMALL_NUMBER || To - From <= Seg)
+	{
+		return;
+	}
+
+	// The rope from From to To: its end points, and every particle in between.
+	TArray<FVector, TInlineAllocator<64>> Points;
+	Points.Add(Rope.GetPoint(From));
+	const int32 First = FMath::Clamp(FMath::FloorToInt(From / Seg) + 1, 0, Num - 1);
+	const int32 Final = FMath::Clamp(FMath::CeilToInt(To / Seg) - 1, 0, Num - 1);
+	for (int32 I = First; I <= Final; ++I)
+	{
+		Points.Add(Rope.Particles[I].Position);
+	}
+	Points.Add(Rope.GetPoint(To));
+
+	FCollisionObjectQueryParams ObjectParams;
+	ObjectParams.AddObjectTypesToQuery(ECC_WorldStatic);
+	ObjectParams.AddObjectTypesToQuery(ECC_WorldDynamic);
+	ObjectParams.AddObjectTypesToQuery(ECC_PhysicsBody);
+
+	// Particles rest a rope radius off surfaces, so a clear line between two of them passes no
+	// closer than that. Hits right at either end are the end touching what it lies on.
+	constexpr float EndSlack = 0.5f;
+
+	int32 Pivot = 0;
+	for (int32 K = Pivot + 2; K < Points.Num(); ++K)
+	{
+		const FVector& A = Points[Pivot];
+		const FVector& B = Points[K];
+		const float Len = FVector::Dist(A, B);
+		FHitResult Hit;
+		if (Len <= EndSlack * 2.f
+			|| !World->LineTraceSingleByObjectType(Hit, A, B, ObjectParams, QueryParams)
+			|| Hit.bStartPenetrating || Hit.Distance < EndSlack || Hit.Distance > Len - EndSlack)
+		{
+			continue;
+		}
+
+		// The line from the last corner to here is blocked: the last point that could still be
+		// seen is where the rope bends around what blocks it.
+		Pivot = K - 1;
+		FEgWrapPivot& Found = OutPivots.AddDefaulted_GetRef();
+		Found.Location = Points[Pivot];
+		Found.Component = Hit.GetComponent();
+		if (OutPivots.Num() >= RopeMaxWrapPivots)
+		{
+			break;
+		}
+	}
+}
+
+bool UEgTetherSolver::IsRopeDisturbed(const FEgRopeState& Rope) const
+{
+	UWorld* World = GetWorld();
+	if (!World || Rope.Particles.Num() == 0)
+	{
+		return false;
+	}
+
+	FBox Bounds(ForceInit);
+	for (const FEgRopeParticle& Particle : Rope.Particles)
+	{
+		Bounds += Particle.Position;
+	}
+	Bounds = Bounds.ExpandBy(Rope.Radius + 20.f);
+
+	FCollisionObjectQueryParams ObjectParams;
+	ObjectParams.AddObjectTypesToQuery(ECC_PhysicsBody);
+	ObjectParams.AddObjectTypesToQuery(ECC_WorldDynamic);
+	FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(EgRopeWake), /*bTraceComplex*/ false, Rope.Owner.Get());
+
+	TArray<FOverlapResult> Overlaps;
+	World->OverlapMultiByObjectType(Overlaps, Bounds.GetCenter(), FQuat::Identity, ObjectParams, FCollisionShape::MakeBox(Bounds.GetExtent()), QueryParams);
+	for (const FOverlapResult& Overlap : Overlaps)
+	{
+		const UPrimitiveComponent* Component = Overlap.GetComponent();
+		if (!Component)
+		{
+			continue;
+		}
+		if (Component->IsSimulatingPhysics())
+		{
+			if (Component->GetPhysicsLinearVelocity().SizeSquared() > 1.f || Component->GetPhysicsAngularVelocityInDegrees().SizeSquared() > 1.f)
+			{
+				return true;
+			}
+		}
+		else if (!Component->GetComponentVelocity().IsNearlyZero(1.f))
+		{
+			return true; // a moving platform or door
+		}
+	}
+	return false;
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -1008,6 +1719,33 @@ void UEgTetherSolver::DrawDebug() const
 		if (!Tether.IsRopeGrip())
 		{
 			DrawDebugSphere(World, B, Tether.MaxLength, 16, bTaut ? FColor(255, 80, 80, 40) : FColor(80, 255, 80, 40), false, -1.f, SDPG_World, 0.f);
+		}
+	}
+
+	// Rope between holders that bends around corners: the path it is measured along, in yellow,
+	// with a dot at each corner.
+	for (const TArray<FVector>& Path : DebugWrapPaths)
+	{
+		for (int32 K = 1; K < Path.Num(); ++K)
+		{
+			DrawDebugLine(World, Path[K - 1], Path[K], FColor::Yellow, false, -1.f, SDPG_Foreground, 1.f);
+			if (K < Path.Num() - 1)
+			{
+				DrawDebugPoint(World, Path[K], 10.f, FColor::Yellow, false, -1.f, SDPG_Foreground);
+			}
+		}
+	}
+
+	// One line per rope: worst stretch of any link (should read 0.00) and whether it sleeps.
+	if (GEngine)
+	{
+		int32 Line = 0;
+		for (const TPair<int32, FEgRopeState>& Pair : Ropes)
+		{
+			const FEgRopeState& Rope = Pair.Value;
+			const bool bAsleep = Rope.QuietFrames >= EgSolver::RopeSleepFrames;
+			GEngine->AddOnScreenDebugMessage(int32(0x4567000) + Line++, 0.f, Rope.MaxStretch > 0.5f ? FColor::Red : FColor::Silver,
+				FString::Printf(TEXT("Rope %d: worst link stretch %.2f cm%s"), Pair.Key, Rope.MaxStretch, bAsleep ? TEXT(" (asleep)") : TEXT("")));
 		}
 	}
 

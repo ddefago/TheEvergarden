@@ -8,6 +8,7 @@
 
 class UEgHandleComponent;
 class UPrimitiveComponent;
+struct FCollisionQueryParams;
 
 /**
  * One held hand: a point on a body (the shoulder) may not be farther than MaxLength from what
@@ -97,6 +98,12 @@ struct FEgRopeState
 	/** The actor that owns the rope (its collision is ignored by the particles). */
 	TWeakObjectPtr<AActor> Owner;
 
+	/** Worst link stretch after the last solve (cm past its rest length). Should stay ~0. */
+	float MaxStretch = 0.f;
+
+	/** Frames in a row the rope has barely moved. Past a threshold it sleeps (no queries, no cost). */
+	int32 QuietFrames = 0;
+
 	float GetEndDistance(EEgRopeEnd End) const { return End == EEgRopeEnd::Start ? 0.f : Length; }
 	UEgHandleComponent* GetTie(EEgRopeEnd End) const { return Ties[End == EEgRopeEnd::Start ? 0 : 1].Get(); }
 	bool IsTied(EEgRopeEnd End) const { return GetTie(End) != nullptr; }
@@ -115,6 +122,16 @@ struct FEgLightGrip
 	float Distance = 0.f;
 	FVector Anchor = FVector::ZeroVector;
 	float MaxLength = 0.f;
+};
+
+/**
+ * A corner a rope bends around between two holders, found by line of sight along its particles.
+ * Component is what it bends around: static geometry, or a physics object (which then gets pushed).
+ */
+struct FEgWrapPivot
+{
+	FVector Location = FVector::ZeroVector;
+	UPrimitiveComponent* Component = nullptr;
 };
 
 /** A tether on a character that is pulled tight, for removing velocity that would stretch it. */
@@ -137,10 +154,16 @@ struct FEgTautLink
  *     D between two holders is just a tether of length D, so a hand on a rope tied to a crate
  *     pulls the crate exactly like a very long arm. Corrections are split by inverse mass:
  *     anchors don't move, crates take most, characters take what's left.
+ *     Rope between two holders is measured the way it actually runs: around the corners it
+ *     bends over (found by line of sight along its particles). A corner on a physics object is
+ *     itself pushed by the tension, so a rope pulled over a crate drags or lifts it.
  *
  *  2. Light things: the rope particles. They fall, collide, and are pulled into place by the
  *     heavy things (ties and hands), but are too light to push them back. Their job is the rope's
  *     shape and where it can be grabbed.
+ *     Links are hard: solved last, then re-solved until no link is longer than its rest length.
+ *     Particles and the segments between them are swept against the world every substep, and
+ *     segments keep a rope's width from each other (self-collision). Still ropes sleep.
  *
  * The character's share is not applied here: UEgCharacterMovementComponent calls Step() from its
  * own movement update and applies the correction with a sweep, so walls still block.
@@ -221,12 +244,26 @@ private:
 
 	void PruneInvalid();
 	void SolveRope(FEgRopeState& Rope, int32 RopeId, float DeltaTime, const TArray<FEgLightGrip>& Grips, const TOptional<FVector>* TiePositions) const;
+
+	/**
+	 * Corners the rope bends around between two distances along it, in order from From to To.
+	 * Walks the particles keeping line of sight from the last corner; where it breaks, the last
+	 * visible particle is a corner. Empty when the rope between them runs free.
+	 */
+	void FindWrapPivots(const FEgRopeState& Rope, float From, float To, const FCollisionQueryParams& QueryParams, TArray<FEgWrapPivot>& OutPivots) const;
+
+	/** Whether a moving physics object is near a sleeping rope (and so might push it). */
+	bool IsRopeDisturbed(const FEgRopeState& Rope) const;
+
 	void DrawDebug() const;
 
 	TArray<TWeakObjectPtr<UEgHandleComponent>> Handles;
 	TMap<int32, FEgTether> Tethers;
 	TMap<int32, FEgRopeState> Ropes;
 	TMap<const USceneComponent*, FBodyResult> BodyResults;
+
+	/** Rope links that bend around corners this frame (holder, corners..., holder), for debug drawing. */
+	TArray<TArray<FVector>> DebugWrapPaths;
 
 	int32 NextTetherId = 1;
 	int32 NextRopeId = 1;
