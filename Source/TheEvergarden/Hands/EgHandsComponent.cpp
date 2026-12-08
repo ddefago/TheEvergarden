@@ -321,6 +321,14 @@ bool UEgHandsComponent::TickRopeHold(FEgHand& Hand, float DeltaTime)
 	{
 		Hand.bRopeReaching = false;
 	}
+	else if (Hand.bRopePinned)
+	{
+		// Just unclenched: the hand picks up its reach again and stretches along the rope, as
+		// when it first closed on it (Daniel, 2026-12-08). Climbing = squeeze to pull up, let go
+		// to reach higher, without letting go of the rope.
+		Hand.RopeReachDirection = ChooseRopeReachDirection(*Rope, Hand.RopeDistance);
+		Hand.bRopeReaching = Hand.RopeReachDirection != 0;
+	}
 
 	if (Hand.bRopeReaching)
 	{

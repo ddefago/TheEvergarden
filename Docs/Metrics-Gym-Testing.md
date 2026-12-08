@@ -33,6 +33,9 @@ What's new in the code:
   floor, a crate handle, the lip you're standing on (grab it, step off, and you hang from it).
 - **Movement input only while walking.** Hanging, falling or jumping, the stick does nothing;
   only hands and momentum move you. (Air control is now 0.)
+- **Unclench to reach again.** On a rope, letting go of the squeeze (but still holding) makes the
+  hand stretch along the rope again, as when it first grabbed it. Squeeze to pull up, ease off
+  to reach higher.
 - **Rope tied to a box.** The rope and hands can add at most 400 cm/s to a box per frame
   (`eg.Tether.MaxPushSpeed`), crates use continuous collision so they can't tunnel through
   walls, and they resist spinning more. This targets the jerking, the bouncing and the box
