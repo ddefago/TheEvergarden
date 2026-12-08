@@ -30,7 +30,11 @@ This branch also contains the rope fixes from the "Fix rope collision gaps" pull
 5. Open your test level, select the **EgTestRoom**, and click **Build Test Anchors** again.
    Save. This now also builds a second room (the **annex**) 30 m away past the yellow wall,
    and four doorways.
-6. Press **Play**.
+6. One-time project setting (the view through a doorway needs it): **Edit > Project Settings >
+   Engine > Rendering**, search for **global clip plane**, tick **Support global clip plane for
+   Planar Reflections**, and restart the editor when it asks. Without it, a doorway shows the
+   wall behind its other end instead of the room.
+7. Press **Play**.
 
 To go back to main later: `git switch main`.
 
