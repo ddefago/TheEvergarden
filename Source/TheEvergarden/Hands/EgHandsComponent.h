@@ -52,17 +52,33 @@ struct FEgHand
 	UPROPERTY(BlueprintReadOnly, Category = "Hand")
 	FVector Location = FVector::ZeroVector;
 
-	/** Handle the hand is stretching toward while reaching. */
+	/** Handle the hand is stretching toward while reaching, and the point on it (edges are long). */
 	UPROPERTY()
 	TWeakObjectPtr<UEgHandleComponent> Target;
+	FVector TargetLocation = FVector::ZeroVector;
 
 	/** Rope the hand is stretching toward while reaching (INDEX_NONE if none), and where on it. */
 	int32 TargetRopeId = INDEX_NONE;
 	float TargetRopeDistance = 0.f;
 
-	/** Handle the hand is closed on while holding. */
+	/** Handle the hand is closed on while holding. On an edge, this is the hand's EdgeGrip. */
 	UPROPERTY()
 	TWeakObjectPtr<UEgHandleComponent> Held;
+
+	/** Edge (ledge lip, bar) the hand holds, if any. The hand's EdgeGrip rides along it. */
+	UPROPERTY()
+	TWeakObjectPtr<UEgHandleComponent> HeldEdge;
+
+	/** This hand's grip point for edges: placed where the hand closes, slides while not squeezing. */
+	UPROPERTY()
+	TObjectPtr<UEgHandleComponent> EdgeGrip;
+
+	/** Where on the body the tether pulls, in body space: the shoulder, or lower while pressing up. */
+	FVector BodyAnchor = FVector::ZeroVector;
+
+	/** Squeezing a handle at or below the shoulders: the pull has turned into a press (mantling). */
+	UPROPERTY(BlueprintReadOnly, Category = "Hand")
+	bool bPressing = false;
 
 	/** Rope the hand holds (INDEX_NONE if none). */
 	int32 HeldRopeId = INDEX_NONE;
@@ -107,6 +123,14 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FEgHandGripSignature, EEgHandSide, 
  *  - Squeeze while holding: the tether shortens toward MinLength (deeper press = shorter). Ease
  *    off and it relaxes back to ArmLength.
  *  - Let go of reach: release.
+ *  - Squeeze a fixed handle once it's about level with the shoulders or lower, and the pull
+ *    becomes a press: the point it pulls on the body slides down toward the feet, so the body is
+ *    lifted up and over the handle. That is mantling, with no mantle move.
+ *
+ * Edges (ledge lips, bars: handles with an EdgeLength) are straight handles:
+ *  - Reach goes to the nearest point of the edge.
+ *  - Holding without squeezing, the hand slides along the edge to stay by its shoulder: shimmy.
+ *  - Squeezing fixes the hand where it is (and pulls, and presses).
  *
  * Ropes are a continuous handle:
  *  - Reach goes to the closest point of the rope, then slides along it as far as the arm allows:
@@ -220,6 +244,22 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Hands|Rope", meta = (ClampMin = "0.0", ClampMax = "1.0"))
 	float TieSqueezeThreshold = 0.9f;
 
+	/** Pressing starts once the grip is no more than this far (cm) above the shoulder. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Hands|Press", meta = (ClampMin = "0.0"))
+	float PressStartAbove = 15.f;
+
+	/** While pressing, the body is pulled at a point this far (cm) below the grip, down to the feet. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Hands|Press", meta = (ClampMin = "0.0"))
+	float PressDepth = 60.f;
+
+	/** How fast (cm/s) the pulled point slides down the body: roughly how fast a press lifts you. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Hands|Press", meta = (ClampMin = "1.0"))
+	float PressSpeed = 150.f;
+
+	/** How fast (cm/s) a hand holding an edge without squeezing slides along it. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Hands", meta = (ClampMin = "1.0"))
+	float EdgeSlideSpeed = 300.f;
+
 	/** Shoulder positions relative to the actor (X forward, Y right, Z up). Left uses -Y. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Hands")
 	FVector RightShoulderOffset = FVector(0.f, 22.f, 55.f);
@@ -271,7 +311,9 @@ private:
 	bool TickRopeHold(FEgHand& Hand, float DeltaTime);
 	float GetSqueezeAmount(const FEgHand& Hand) const;
 	FGripTarget FindBestGrip(const FEgHand& Hand) const;
-	void Grab(FEgHand& Hand, UEgHandleComponent* Handle);
+	void Grab(FEgHand& Hand, UEgHandleComponent* Handle, const FVector& GripLocation);
+	void UpdatePress(FEgHand& Hand, const UEgHandleComponent* Handle, bool bCanPress, float Squeeze, float DeltaTime);
+	float GetFeetLocalZ() const;
 	void GrabRope(FEgHand& Hand, int32 RopeId, float RopeDistance);
 	int32 ChooseRopeReachDirection(const FEgRopeState& Rope, float RopeDistance) const;
 	void Release(FEgHand& Hand);

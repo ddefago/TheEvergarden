@@ -6,6 +6,8 @@
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/Pawn.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/PrimitiveComponent.h"
 #include "Engine/World.h"
 #include "Engine/Engine.h"
 #include "CollisionQueryParams.h"
@@ -46,6 +48,39 @@ void UEgHandsComponent::BeginPlay()
 	{
 		Hand->OffsetFromShoulder = GetRestLocation(Hand->Side) - GetShoulderLocation(Hand->Side);
 		Hand->Location = GetRestLocation(Hand->Side);
+		Hand->BodyAnchor = GetShoulderLocalOffset(Hand->Side);
+
+		// Each hand's grip point for edges. Hands never reach for it; it's attached to an edge
+		// while the hand holds one.
+		if (AActor* Owner = GetOwner())
+		{
+			const FName GripName = Hand->Side == EEgHandSide::Left ? TEXT("LeftEdgeGrip") : TEXT("RightEdgeGrip");
+			UEgHandleComponent* Grip = NewObject<UEgHandleComponent>(Owner, GripName);
+			Grip->bReachable = false;
+			Grip->bIsEdgeGripPoint = true;
+			Grip->SetWorldLocation(Hand->Location);
+			Grip->RegisterComponent();
+			Hand->EdgeGrip = Grip;
+		}
+	}
+}
+
+namespace
+{
+	/** Does the handle sit on something fixed (not on a physics object)? Only fixed handles press. */
+	bool IsOnFixedThing(const UEgHandleComponent* Handle)
+	{
+		for (const USceneComponent* C = Handle; C; C = C->GetAttachParent())
+		{
+			if (const UPrimitiveComponent* Prim = Cast<UPrimitiveComponent>(C))
+			{
+				if (Prim->IsSimulatingPhysics())
+				{
+					return false;
+				}
+			}
+		}
+		return true;
 	}
 }
 
@@ -173,23 +208,37 @@ void UEgHandsComponent::TickHand(FEgHand& Hand, float DeltaTime)
 		}
 		else
 		{
-			const UEgHandleComponent* Handle = Hand.Held.Get();
-			if (!Handle || !Handle->bEnabled || Hand.ReachInput < 0.5f)
+			UEgHandleComponent* Handle = Hand.Held.Get();
+			const bool bOnEdge = Handle && Handle == Hand.EdgeGrip;
+			const UEgHandleComponent* Edge = Hand.HeldEdge.Get();
+			const bool bEdgeLost = bOnEdge && (!Edge || !Edge->bEnabled || !Edge->IsEdgeGrippable());
+			if (!Handle || !Handle->bEnabled || Hand.ReachInput < 0.5f || bEdgeLost)
 			{
 				Release(Hand);
 			}
 			else
 			{
-				const float TargetLength = FMath::Lerp(ArmLength, MinLength, GetSqueezeAmount(Hand));
+				const float Squeeze = GetSqueezeAmount(Hand);
+
+				// On an edge without squeezing, the hand slides along it to stay by its shoulder.
+				if (bOnEdge && Squeeze <= 0.f)
+				{
+					const FVector Want = Edge->GetClosestGripLocation(Shoulder);
+					Handle->SetWorldLocation(FMath::VInterpConstantTo(Handle->GetComponentLocation(), Want, DeltaTime, EdgeSlideSpeed));
+				}
+
+				const float TargetLength = FMath::Lerp(ArmLength, MinLength, Squeeze);
 				Hand.Length = FMath::FInterpConstantTo(Hand.Length, TargetLength, DeltaTime, SqueezeSpeed);
 				if (UEgTetherSolver* S = Solver.Get())
 				{
 					S->SetMaxLength(Hand.TetherId, Hand.Length);
 				}
+				const UEgHandleComponent* Pressed = bOnEdge ? Edge : Handle;
+				UpdatePress(Hand, Handle, Pressed->bCanPressUp && IsOnFixedThing(Handle), Squeeze, DeltaTime);
 				Hand.Location = Handle->GetGripLocation();
 
 				// A full squeeze works the handle (a doorway knob opens or closes its doorway).
-				const bool bFullSqueeze = GetSqueezeAmount(Hand) >= TieSqueezeThreshold;
+				const bool bFullSqueeze = Squeeze >= TieSqueezeThreshold && !bOnEdge;
 				if (bFullSqueeze && !Hand.bHandleSqueezeLatched)
 				{
 					Hand.bHandleSqueezeLatched = true;
@@ -228,6 +277,7 @@ void UEgHandsComponent::TickHand(FEgHand& Hand, float DeltaTime)
 		Goal = GetRestLocation(Hand.Side);
 	}
 	Hand.Target = Best.Handle;
+	Hand.TargetLocation = Best.Location;
 	Hand.TargetRopeId = Best.RopeId;
 	Hand.TargetRopeDistance = Best.RopeDistance;
 
@@ -240,7 +290,7 @@ void UEgHandsComponent::TickHand(FEgHand& Hand, float DeltaTime)
 	{
 		if (Best.Handle)
 		{
-			Grab(Hand, Best.Handle);
+			Grab(Hand, Best.Handle, Best.Location);
 		}
 		else
 		{
@@ -338,6 +388,8 @@ UEgHandsComponent::FGripTarget UEgHandsComponent::FindBestGrip(const FEgHand& Ha
 	float BestScore = TNumericLimits<float>::Max();
 
 	// Scores one candidate; returns false if it can't be reached at all.
+	// CandidateOwner: an actor the reach may pass through to get there (a ring's own mesh). Edges
+	// pass none, so a hand never reaches a block's far edge through the block.
 	auto Consider = [&](const FGripTarget& Candidate, const AActor* CandidateOwner, float ExtraScore)
 	{
 		const FVector ToGrip = Candidate.Location - Shoulder;
@@ -379,21 +431,21 @@ UEgHandsComponent::FGripTarget UEgHandsComponent::FindBestGrip(const FEgHand& Ha
 	for (const TWeakObjectPtr<UEgHandleComponent>& WeakHandle : S->GetHandles())
 	{
 		UEgHandleComponent* Handle = WeakHandle.Get();
-		if (!Handle || !Handle->bEnabled)
+		if (!Handle || !Handle->bEnabled || !Handle->bReachable || !Handle->IsEdgeGrippable())
 		{
 			continue;
 		}
 
 		FGripTarget Candidate;
 		Candidate.Handle = Handle;
-		Candidate.Location = Handle->GetGripLocation();
+		Candidate.Location = Handle->GetClosestGripLocation(Shoulder);
 		Candidate.Radius = Handle->GripRadius;
 		Candidate.MaxReach = ArmLength;
 
 		// Prefer handles the other hand isn't already holding, so alternating hands naturally
-		// picks the next rung.
+		// picks the next rung. (Both hands on one edge is normal: hanging from a lip.)
 		const bool bOtherHolds = Other.State == EEgHandState::Holding && Other.Held.Get() == Handle;
-		Consider(Candidate, Handle->GetOwner(), bOtherHolds ? 1.f : 0.f);
+		Consider(Candidate, Handle->IsEdge() ? nullptr : Handle->GetOwner(), bOtherHolds ? 1.f : 0.f);
 	}
 
 	// Ropes: the closest point of each rope. A rope below you can be reached a bit further,
@@ -422,7 +474,7 @@ UEgHandsComponent::FGripTarget UEgHandsComponent::FindBestGrip(const FEgHand& Ha
 	return Best;
 }
 
-void UEgHandsComponent::Grab(FEgHand& Hand, UEgHandleComponent* Handle)
+void UEgHandsComponent::Grab(FEgHand& Hand, UEgHandleComponent* Handle, const FVector& GripLocation)
 {
 	UEgTetherSolver* S = Solver.Get();
 	USceneComponent* Body = GetBody();
@@ -431,20 +483,77 @@ void UEgHandsComponent::Grab(FEgHand& Hand, UEgHandleComponent* Handle)
 		return;
 	}
 
+	// An edge is held through this hand's grip point, placed where the hand closed.
+	UEgHandleComponent* Held = Handle;
+	if (Handle->IsEdge())
+	{
+		Held = Hand.EdgeGrip;
+		if (!Held)
+		{
+			return;
+		}
+		Held->AttachToComponent(Handle, FAttachmentTransformRules::KeepWorldTransform);
+		Held->SetWorldLocation(GripLocation);
+	}
+
 	const FVector Shoulder = GetShoulderLocation(Hand.Side);
-	Hand.Length = FMath::Min(FVector::Dist(Shoulder, Handle->GetGripLocation()), ArmLength);
-	Hand.TetherId = S->AddTether(Body, GetShoulderLocalOffset(Hand.Side), Handle, Hand.Length);
+	Hand.BodyAnchor = GetShoulderLocalOffset(Hand.Side);
+	Hand.bPressing = false;
+	Hand.Length = FMath::Min(FVector::Dist(Shoulder, Held->GetGripLocation()), ArmLength);
+	Hand.TetherId = S->AddTether(Body, Hand.BodyAnchor, Held, Hand.Length);
 	if (Hand.TetherId == INDEX_NONE)
+	{
+		if (Held != Handle)
+		{
+			Held->DetachFromComponent(FDetachmentTransformRules::KeepWorldTransform);
+		}
+		return;
+	}
+
+	Hand.Held = Held;
+	Hand.HeldEdge = Handle->IsEdge() ? Handle : nullptr;
+	Hand.Target = nullptr;
+	Hand.State = EEgHandState::Holding;
+	Hand.Location = Held->GetGripLocation();
+
+	OnGrip.Broadcast(Hand.Side, Handle);
+}
+
+float UEgHandsComponent::GetFeetLocalZ() const
+{
+	const ACharacter* Character = Cast<ACharacter>(GetOwner());
+	const UCapsuleComponent* Capsule = Character ? Character->GetCapsuleComponent() : nullptr;
+	return Capsule ? -Capsule->GetScaledCapsuleHalfHeight() + 5.f : -85.f;
+}
+
+void UEgHandsComponent::UpdatePress(FEgHand& Hand, const UEgHandleComponent* Handle, bool bCanPress, float Squeeze, float DeltaTime)
+{
+	UEgTetherSolver* S = Solver.Get();
+	const AActor* Owner = GetOwner();
+	if (!S || !Owner || !Handle)
 	{
 		return;
 	}
 
-	Hand.Held = Handle;
-	Hand.Target = nullptr;
-	Hand.State = EEgHandState::Holding;
-	Hand.Location = Handle->GetGripLocation();
+	// Pulling: the tether pulls the shoulder toward the grip. Once the grip is about level with
+	// the shoulder or lower, keep squeezing and the pulled point slides down the body, always a
+	// little below the grip: the body is lifted until the feet come up to the handle, which puts
+	// you on top of a ledge. As the body rises the grip sinks in body space, so the press carries
+	// itself through as long as you squeeze.
+	FVector Desired = GetShoulderLocalOffset(Hand.Side);
+	Hand.bPressing = false;
+	if (bCanPress && Squeeze > 0.f)
+	{
+		const FVector GripLocal = Owner->GetActorTransform().InverseTransformPosition(Handle->GetGripLocation());
+		if (GripLocal.Z < Desired.Z + PressStartAbove)
+		{
+			Desired.Z = FMath::Max(FMath::Min(GripLocal.Z - PressDepth, Hand.BodyAnchor.Z), GetFeetLocalZ());
+			Hand.bPressing = true;
+		}
+	}
 
-	OnGrip.Broadcast(Hand.Side, Handle);
+	Hand.BodyAnchor = FMath::VInterpConstantTo(Hand.BodyAnchor, Desired, DeltaTime, PressSpeed);
+	S->SetBodyOffset(Hand.TetherId, Hand.BodyAnchor);
 }
 
 void UEgHandsComponent::GrabRope(FEgHand& Hand, int32 RopeId, float RopeDistance)
@@ -525,7 +634,8 @@ void UEgHandsComponent::UpdateTieGesture()
 			const FEgHand& HandleHand = GetOtherHand(RopeHand->Side);
 			UEgHandleComponent* Handle = HandleHand.Held.Get();
 			const FEgRopeState* Rope = S->FindRope(RopeHand->HeldRopeId);
-			if (!Rope || !Handle)
+			// Not to a lip or bar yet: the knot would ride on the hand's grip point.
+			if (!Rope || !Handle || Handle->bIsEdgeGripPoint)
 			{
 				continue;
 			}
@@ -626,8 +736,16 @@ void UEgHandsComponent::Release(FEgHand& Hand)
 		S->RemoveTether(Hand.TetherId);
 	}
 
+	if (Hand.EdgeGrip && Hand.Held.Get() == Hand.EdgeGrip)
+	{
+		Hand.EdgeGrip->DetachFromComponent(FDetachmentTransformRules::KeepWorldTransform);
+	}
+
 	Hand.TetherId = INDEX_NONE;
 	Hand.Held = nullptr;
+	Hand.HeldEdge = nullptr;
+	Hand.bPressing = false;
+	Hand.BodyAnchor = GetShoulderLocalOffset(Hand.Side);
 	Hand.HeldRopeId = INDEX_NONE;
 	Hand.bRopePinned = false;
 	Hand.bRopeReaching = false;
@@ -663,9 +781,16 @@ void UEgHandsComponent::DrawDebugHand(const FEgHand& Hand) const
 
 	DrawDebugLine(World, Shoulder, Hand.Location, Color, false, -1.f, SDPG_Foreground, 2.f);
 
+	// Pressing: a magenta line from the point being pulled (sliding down the body) to the grip.
+	if (Hand.bPressing && GetOwner())
+	{
+		const FVector Anchor = GetOwner()->GetActorTransform().TransformPosition(Hand.BodyAnchor);
+		DrawDebugLine(World, Anchor, Hand.Location, FColor::Magenta, false, -1.f, SDPG_Foreground, 2.f);
+	}
+
 	if (const UEgHandleComponent* Target = Hand.Target.Get())
 	{
-		DrawDebugSphere(World, Target->GetGripLocation(), Target->GripRadius, 8, FColor::Yellow, false, -1.f, SDPG_Foreground, 1.f);
+		DrawDebugSphere(World, Hand.TargetLocation, Target->GripRadius, 8, FColor::Yellow, false, -1.f, SDPG_Foreground, 1.f);
 	}
 	else if (const UEgTetherSolver* S = Solver.Get())
 	{

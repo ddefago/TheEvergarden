@@ -482,6 +482,14 @@ void UEgTetherSolver::SetMaxLength(int32 TetherId, float MaxLength)
 	}
 }
 
+void UEgTetherSolver::SetBodyOffset(int32 TetherId, const FVector& BodyLocalOffset)
+{
+	if (FEgTether* Tether = Tethers.Find(TetherId))
+	{
+		Tether->BodyLocalOffset = BodyLocalOffset;
+	}
+}
+
 void UEgTetherSolver::SetRopeGrip(int32 TetherId, float RopeDistance, bool bPinned)
 {
 	FEgTether* Tether = Tethers.Find(TetherId);
@@ -2081,7 +2089,7 @@ void UEgTetherSolver::NotifyPortalCrossing(const AActor* Actor, AEgPortal* Porta
 		{
 			Tether.PortalPath.OnACrossed(Portal);
 		}
-		if (Handle && Handle->GetOwner() == Actor)
+		if (Handle && Handle->GetHeldActor() == Actor)
 		{
 			Tether.PortalPath.OnBCrossed(Portal);
 		}
@@ -2287,7 +2295,17 @@ void UEgTetherSolver::DrawDebug() const
 		{
 			if (const UEgHandleComponent* H = Handle.Get())
 			{
-				DrawDebugSphere(World, H->GetGripLocation(), H->GripRadius, 8, H->bEnabled ? FColor::Cyan : FColor::Silver, false, -1.f, SDPG_Foreground, 0.5f);
+				if (H->IsEdge())
+				{
+					FVector EdgeStart, EdgeEnd;
+					H->GetEdgeEnds(EdgeStart, EdgeEnd);
+					const bool bGrippable = H->bEnabled && H->IsEdgeGrippable();
+					DrawDebugLine(World, EdgeStart, EdgeEnd, bGrippable ? (H->bMarked ? FColor::Yellow : FColor::Cyan) : FColor::Silver, false, -1.f, SDPG_Foreground, 0.5f);
+				}
+				else
+				{
+					DrawDebugSphere(World, H->GetGripLocation(), H->GripRadius, 8, H->bEnabled ? FColor::Cyan : FColor::Silver, false, -1.f, SDPG_Foreground, 0.5f);
+				}
 			}
 		}
 

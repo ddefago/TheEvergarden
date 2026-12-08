@@ -9,6 +9,9 @@ UEgCharacterMovementComponent::UEgCharacterMovementComponent()
 	MaxWalkSpeed = 350.f;
 	JumpZVelocity = 420.f;
 	AirControl = 0.3f;
+
+	// Voxel stairs climb in 50 cm steps (EgMetrics::StepHeight): walked, no hands.
+	MaxStepHeight = 55.f;
 	bOrientRotationToMovement = true;
 	RotationRate = FRotator(0.f, 540.f, 0.f);
 

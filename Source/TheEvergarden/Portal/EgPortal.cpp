@@ -81,6 +81,8 @@ AEgPortal::AEgPortal()
 
 	Knob = CreateDefaultSubobject<UEgHandleComponent>(TEXT("Knob"));
 	Knob->SetupAttachment(Root);
+	// Squeezing the knob works the door; it must never lift you onto the frame.
+	Knob->bCanPressUp = false;
 	KnobMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("KnobMesh"));
 	KnobMesh->SetupAttachment(Knob);
 	KnobMesh->SetStaticMesh(SphereMesh.Object);
