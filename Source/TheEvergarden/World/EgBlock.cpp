@@ -5,6 +5,7 @@
 #include "Tether/EgHandleComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/CollisionProfile.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "UObject/ConstructorHelpers.h"
@@ -40,6 +41,8 @@ AEgBlock::AEgBlock()
 	Mesh->SetupAttachment(GetRootComponent());
 	Mesh->SetStaticMesh(CubeMesh.Object);
 	Mesh->SetMobility(EComponentMobility::Movable);
+	// Level geometry, not a dynamic prop.
+	Mesh->SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
 	if (ShapeMaterial.Succeeded())
 	{
 		Mesh->SetMaterial(0, ShapeMaterial.Object);
@@ -181,8 +184,13 @@ void AEgBlock::FindLips()
 		return;
 	}
 
-	// Probes only see level geometry (blocks, walls, floors), never crates or characters.
-	const FCollisionObjectQueryParams Statics(ECC_WorldStatic);
+	// Probes only see level geometry (blocks, walls, floors), never crates (PhysicsBody) or
+	// characters (Pawn). Both static and dynamic world objects: meshes made in C++ default to the
+	// BlockAllDynamic profile (WorldDynamic), which a WorldStatic-only probe never saw, so every
+	// stair and low block passed as a lip (Daniel, 2026-12-08).
+	FCollisionObjectQueryParams Statics;
+	Statics.AddObjectTypesToQuery(ECC_WorldStatic);
+	Statics.AddObjectTypesToQuery(ECC_WorldDynamic);
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(EgBlockLips), /*bTraceComplex*/ false);
 	const FCollisionShape Probe = FCollisionShape::MakeSphere(3.f);
 	constexpr float Out = 8.f;     // how far outside a face the probes sit
