@@ -1,6 +1,7 @@
 // The Evergarden
 
 #include "Portal/EgPortal.h"
+#include "Engine/LocalPlayer.h"
 #include "Portal/EgPortalSubsystem.h"
 #include "Tether/EgHandleComponent.h"
 #include "Camera/PlayerCameraManager.h"
@@ -406,6 +407,31 @@ void AEgPortal::Tick(float DeltaSeconds)
 	UpdateView();
 }
 
+float AEgPortal::GetEffectiveHorizontalFOV(const FMinimalViewInfo& View, const APlayerController* PC) const
+{
+	// The view's FOV is horizontal for the camera's own aspect ratio (16:9 by default). Unless the
+	// project keeps the horizontal FOV fixed, the engine keeps the vertical FOV instead, so in a
+	// viewport of another shape the real horizontal FOV differs, and the picture through the
+	// doorway would be scaled wrong (FMinimalViewInfo::CalculateProjectionMatrixGivenViewRectangle).
+	if (View.bConstrainAspectRatio || !RenderTarget || RenderTarget->SizeX <= 0 || RenderTarget->SizeY <= 0 || View.AspectRatio <= 0.f)
+	{
+		return View.FOV;
+	}
+	const ULocalPlayer* LocalPlayer = PC ? PC->GetLocalPlayer() : nullptr;
+	const EAspectRatioAxisConstraint Constraint = View.AspectRatioAxisConstraint.Get(
+		LocalPlayer ? LocalPlayer->AspectRatioAxisConstraint.GetValue() : AspectRatio_MaintainXFOV);
+	const float SizeX = RenderTarget->SizeX;
+	const float SizeY = RenderTarget->SizeY;
+	const bool bMaintainXFOV = (SizeX > SizeY && Constraint == AspectRatio_MajorAxisFOV) || Constraint == AspectRatio_MaintainXFOV;
+	if (bMaintainXFOV)
+	{
+		return View.FOV;
+	}
+	const float HalfX = FMath::DegreesToRadians(FMath::Max(0.001f, View.FOV) * 0.5f);
+	const float HalfY = FMath::Atan(FMath::Tan(HalfX) / View.AspectRatio);
+	return FMath::RadiansToDegrees(2.f * FMath::Atan(FMath::Tan(HalfY) * SizeX / SizeY));
+}
+
 void AEgPortal::UpdateView()
 {
 	const AEgPortal* Partner = GetPartner();
@@ -437,7 +463,7 @@ void AEgPortal::UpdateView()
 	const FTransform Virtual = CameraTransform * ToPartner;
 
 	Capture->SetWorldLocationAndRotation(Virtual.GetLocation(), Virtual.GetRotation());
-	Capture->FOVAngle = View.FOV;
+	Capture->FOVAngle = GetEffectiveHorizontalFOV(View, PC);
 	Capture->CaptureSource = CaptureSource;
 
 	// Only what is in front of the partner is "through" the doorway. The clip plane only works
