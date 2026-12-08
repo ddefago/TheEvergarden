@@ -49,7 +49,7 @@ What's new in the code:
 - **Shimmy.** Hanging with both hands on one ledge: squeeze R and hold L without squeezing, and
   L reaches left along the ledge. Then squeeze L and ease R: R follows left (stopping 25 cm short
   of L). Repeat to travel left. Start with L squeezed instead and you travel right. Letting go
-  with a hand resets the direction.
+  with a hand, or hanging with no squeeze for half a second, resets the direction.
 - **Mantle needs a deliberate double squeeze**: both hands for 0.3 s, so passing the squeeze from
   hand to hand while shimmying doesn't start one.
 - **Tying and crates.** After tying, the rope hand holds 20 cm from the knot (holding the knot

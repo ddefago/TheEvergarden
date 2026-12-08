@@ -265,6 +265,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Hands", meta = (ClampMin = "0.0"))
 	float ShimmyHandGap = 25.f;
 
+	/** Hang without squeezing this long (s) and the shimmy direction is forgotten. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Hands", meta = (ClampMin = "0.0"))
+	float ShimmyResetTime = 0.5f;
+
 	/** Both hands must squeeze this long (s) before the press starts. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Hands|Press", meta = (ClampMin = "0.0"))
 	float PressDelay = 0.3f;
@@ -351,6 +355,9 @@ private:
 
 	/** How long both hands have been squeezing (s). */
 	float BothSqueezeTime = 0.f;
+
+	/** How long neither hand has been squeezing (s). */
+	float FreeHangTime = 0.f;
 
 	/** The tie gesture fires once per full double squeeze; let go of a trigger to do it again. */
 	bool bTieGestureLatched = false;
