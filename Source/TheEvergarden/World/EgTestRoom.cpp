@@ -68,7 +68,9 @@ AEgTestRoom::AEgTestRoom()
 		UStaticMeshComponent* Part = CreateDefaultSubobject<UStaticMeshComponent>(Name);
 		Part->SetupAttachment(GetRootComponent());
 		Part->SetStaticMesh(PartMesh);
-		Part->SetMobility(EComponentMobility::Static);
+		// Movable, like the root: static parts of a spawned room stayed at the world origin
+		// instead of following the actor (Daniel, 2026-12-08). Grey box, so it costs nothing.
+		Part->SetMobility(EComponentMobility::Movable);
 		if (!bCollide)
 		{
 			Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
