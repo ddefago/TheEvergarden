@@ -8,7 +8,8 @@ UEgCharacterMovementComponent::UEgCharacterMovementComponent()
 	// Grey-box defaults; tune in the Blueprint subclass or the details panel.
 	MaxWalkSpeed = 350.f;
 	JumpZVelocity = 420.f;
-	AirControl = 0.3f;
+	// No steering in the air: only hands and momentum move you there (input is walking-only too).
+	AirControl = 0.f;
 
 	// Voxel stairs climb in 50 cm steps (EgMetrics::StepHeight): walked, no hands.
 	MaxStepHeight = 55.f;

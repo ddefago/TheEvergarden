@@ -8,6 +8,9 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "UObject/ConstructorHelpers.h"
+#include "Engine/World.h"
+#include "CollisionQueryParams.h"
+#include "DrawDebugHelpers.h"
 
 namespace EgBlockLayout
 {
@@ -65,6 +68,21 @@ AEgBlock::AEgBlock()
 		}
 		LipMarks.Add(Mark);
 	}
+}
+
+void AEgBlock::GetEdgeFrame(int32 Index, FVector& OutAlong, FVector& OutNormalB, FVector& OutNormalC)
+{
+	// Edges 0-3 run along X, 4-7 along Y, 8-11 along Z; the corner bits pick the signs.
+	const int32 Axis = FMath::Clamp(Index / 4, 0, 2);
+	const int32 Corner = Index % 4;
+	const int32 B = (Axis + 1) % 3;
+	const int32 C = (Axis + 2) % 3;
+	OutAlong = FVector::ZeroVector;
+	OutAlong[Axis] = 1.f;
+	OutNormalB = FVector::ZeroVector;
+	OutNormalB[B] = (Corner & 1) ? 1.f : -1.f;
+	OutNormalC = FVector::ZeroVector;
+	OutNormalC[C] = (Corner & 2) ? 1.f : -1.f;
 }
 
 FVector AEgBlock::GetSizeCm() const
@@ -144,5 +162,84 @@ void AEgBlock::OnConstruction(const FTransform& Transform)
 				}
 			}
 		}
+	}
+}
+
+void AEgBlock::BeginPlay()
+{
+	Super::BeginPlay();
+	FindLips();
+}
+
+void AEgBlock::FindLips()
+{
+	using namespace EgBlockLayout;
+
+	UWorld* World = GetWorld();
+	if (!World || bSheer)
+	{
+		return;
+	}
+
+	// Probes only see level geometry (blocks, walls, floors), never crates or characters.
+	const FCollisionObjectQueryParams Statics(ECC_WorldStatic);
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(EgBlockLips), /*bTraceComplex*/ false);
+	const FCollisionShape Probe = FCollisionShape::MakeSphere(3.f);
+	constexpr float Out = 8.f;     // how far outside a face the probes sit
+	constexpr float In = 15.f;     // how far along a face, away from the edge
+	const float StepDrop = EgMetrics::StepHeight + 10.f;
+
+	auto IsEmpty = [&](const FVector& Point)
+	{
+		return !World->OverlapAnyTestByObjectType(Point, FQuat::Identity, Statics, Probe, Params);
+	};
+
+	// Is the edge a lip at this point, standing on face Top, with face Side going down from it?
+	auto IsLipAt = [&](const FVector& Corner, const FVector& Top, const FVector& Side)
+	{
+		return IsEmpty(Corner + Top * Out - Side * In)          // open above the floor face
+			&& IsEmpty(Corner + Side * Out - Top * In)           // open beside the drop face (no seam)
+			&& IsEmpty(Corner + Side * Out + Top * Out)          // nothing out past the corner
+			&& !World->LineTraceTestByObjectType(                // more than a step's drop (no stairs)
+				Corner + Side * Out - Top * 2.f, Corner + Side * Out - Top * StepDrop, Statics, Params);
+	};
+
+	const FTransform BlockTransform = GetActorTransform();
+	for (int32 I = 0; I < Edges.Num(); ++I)
+	{
+		UEgHandleComponent* Edge = Edges[I];
+		if (!Edge)
+		{
+			continue;
+		}
+
+		FVector Along, NB, NC;
+		GetEdgeFrame(I, Along, NB, NC);
+		const FVector WAlong = BlockTransform.TransformVectorNoScale(Along);
+		const FVector WB = BlockTransform.TransformVectorNoScale(NB);
+		const FVector WC = BlockTransform.TransformVectorNoScale(NC);
+		const FVector Middle = Edge->GetComponentLocation() - (WB + WC) * EdgeStandOff;
+
+		// Check the middle and both ends: a lip has to be a lip all the way along.
+		const float Reach = Edge->EdgeLength * 0.4f;
+		const FVector Samples[3] = { Middle, Middle - WAlong * Reach, Middle + WAlong * Reach };
+
+		Edge->LipUps.Reset();
+		for (int32 Pass = 0; Pass < 2; ++Pass)
+		{
+			const FVector Top = Pass == 0 ? WB : WC;
+			const FVector Side = Pass == 0 ? WC : WB;
+			bool bLip = true;
+			for (const FVector& Sample : Samples)
+			{
+				bLip = bLip && IsLipAt(Sample, Top, Side);
+			}
+			if (bLip)
+			{
+				Edge->LipUps.Add(Edge->GetComponentQuat().UnrotateVector(Top));
+			}
+		}
+		Edge->bLipsKnown = true;
+		Edge->bEnabled = Edge->LipUps.Num() > 0;
 	}
 }

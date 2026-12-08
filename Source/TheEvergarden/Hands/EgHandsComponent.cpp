@@ -431,7 +431,7 @@ UEgHandsComponent::FGripTarget UEgHandsComponent::FindBestGrip(const FEgHand& Ha
 	for (const TWeakObjectPtr<UEgHandleComponent>& WeakHandle : S->GetHandles())
 	{
 		UEgHandleComponent* Handle = WeakHandle.Get();
-		if (!Handle || !Handle->bEnabled || !Handle->bReachable || !Handle->IsEdgeGrippable())
+		if (!Handle || !Handle->bEnabled || !Handle->bReachable || !Handle->IsEdgeGrippable() || !Handle->ServesUp(Up))
 		{
 			continue;
 		}
@@ -440,7 +440,11 @@ UEgHandsComponent::FGripTarget UEgHandsComponent::FindBestGrip(const FEgHand& Ha
 		Candidate.Handle = Handle;
 		Candidate.Location = Handle->GetClosestGripLocation(Shoulder);
 		Candidate.Radius = Handle->GripRadius;
-		Candidate.MaxReach = ArmLength;
+
+		// Things below you can be reached a bit further, standing in for crouching to pick them
+		// up: a ring on the floor, the lip you're standing on.
+		const float HandleBelow = FMath::Max(0.f, -FVector::DotProduct((Candidate.Location - Shoulder).GetSafeNormal(), Up));
+		Candidate.MaxReach = ArmLength + StoopReach * HandleBelow;
 
 		// Prefer handles the other hand isn't already holding, so alternating hands naturally
 		// picks the next rung. (Both hands on one edge is normal: hanging from a lip.)
@@ -466,7 +470,7 @@ UEgHandsComponent::FGripTarget UEgHandsComponent::FindBestGrip(const FEgHand& Ha
 
 		const FVector Dir = (Candidate.Location - Shoulder).GetSafeNormal();
 		const float Below = FMath::Max(0.f, -FVector::DotProduct(Dir, Up));
-		Candidate.MaxReach = ArmLength + RopeStoopReach * Below;
+		Candidate.MaxReach = ArmLength + StoopReach * Below;
 
 		Consider(Candidate, Rope.Owner.Get(), 0.f);
 	}
@@ -499,7 +503,9 @@ void UEgHandsComponent::Grab(FEgHand& Hand, UEgHandleComponent* Handle, const FV
 	const FVector Shoulder = GetShoulderLocation(Hand.Side);
 	Hand.BodyAnchor = GetShoulderLocalOffset(Hand.Side);
 	Hand.bPressing = false;
-	Hand.Length = FMath::Min(FVector::Dist(Shoulder, Held->GetGripLocation()), ArmLength);
+	// Picked up from low down: the tether starts as long as the crouch reached, and eases back
+	// to arm's length (lifting a light thing, or pulling you down to a lip you hang from).
+	Hand.Length = FMath::Min(FVector::Dist(Shoulder, Held->GetGripLocation()), ArmLength + StoopReach);
 	Hand.TetherId = S->AddTether(Body, Hand.BodyAnchor, Held, Hand.Length);
 	if (Hand.TetherId == INDEX_NONE)
 	{
@@ -540,9 +546,16 @@ void UEgHandsComponent::UpdatePress(FEgHand& Hand, const UEgHandleComponent* Han
 	// little below the grip: the body is lifted until the feet come up to the handle, which puts
 	// you on top of a ledge. As the body rises the grip sinks in body space, so the press carries
 	// itself through as long as you squeeze.
+	// Only with both hands (Daniel, 2026-12-08): one squeezing hand pulls, two press up. The
+	// other hand must hold something fixed (not a rope) and be squeezing too.
+	const FEgHand& Other = GetOtherHand(Hand.Side);
+	const UEgHandleComponent* OtherHeld = Other.Held.Get();
+	const bool bOtherSqueezes = Other.State == EEgHandState::Holding && Other.HeldRopeId == INDEX_NONE
+		&& OtherHeld && GetSqueezeAmount(Other) > 0.f;
+
 	FVector Desired = GetShoulderLocalOffset(Hand.Side);
 	Hand.bPressing = false;
-	if (bCanPress && Squeeze > 0.f)
+	if (bCanPress && Squeeze > 0.f && bOtherSqueezes)
 	{
 		const FVector GripLocal = Owner->GetActorTransform().InverseTransformPosition(Handle->GetGripLocation());
 		if (GripLocal.Z < Desired.Z + PressStartAbove)

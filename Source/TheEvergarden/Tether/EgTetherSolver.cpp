@@ -24,6 +24,12 @@ static TAutoConsoleVariable<int32> CVarEgTetherDebug(
 	TEXT("Draw tethers and ropes. 0 = off, 1 = tethers, 2 = also every handle and rope particle."),
 	ECVF_Cheat);
 
+static TAutoConsoleVariable<float> CVarEgTetherMaxPushSpeed(
+	TEXT("eg.Tether.MaxPushSpeed"),
+	400.f,
+	TEXT("Most speed (cm/s) a tether or rope may add to a physics object in one frame."),
+	ECVF_Default);
+
 static TAutoConsoleVariable<int32> CVarEgRopeWrap(
 	TEXT("eg.Rope.Wrap"),
 	1,
@@ -1135,7 +1141,12 @@ void UEgTetherSolver::Step(float DeltaTime)
 	{
 		if (Body.Physics && !Body.Delta.IsNearlyZero(0.01f) && Body.InvMass > 0.f)
 		{
-			const FVector Impulse = (Body.Delta / Dt) / Body.InvMass;
+			// Capped: a constraint that can't be met (a box pulled into a wall by a taut rope)
+			// otherwise pumps in more speed every frame until the box jitters, spins and
+			// finally tunnels out through the wall (Daniel's gym playtest, 2026-12-08).
+			const float MaxSpeed = FMath::Max(CVarEgTetherMaxPushSpeed.GetValueOnGameThread(), 1.f);
+			const FVector SpeedChange = (Body.Delta / Dt).GetClampedToMaxSize(MaxSpeed);
+			const FVector Impulse = SpeedChange / Body.InvMass;
 			Body.Physics->WakeAllRigidBodies();
 			Body.Physics->AddImpulseAtLocation(Impulse, Body.Now);
 		}
