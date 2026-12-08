@@ -440,9 +440,14 @@ void AEgPortal::UpdateView()
 	Capture->FOVAngle = View.FOV;
 	Capture->CaptureSource = CaptureSource;
 
-	// Only what is in front of the partner is "through" the doorway.
+	// Only what is in front of the partner is "through" the doorway. The clip plane only works
+	// with Project Settings > Rendering > "Support global clip plane for Planar Reflections" on.
 	Capture->ClipPlaneBase = Partner->GetActorLocation();
 	Capture->ClipPlaneNormal = Partner->GetFront();
+
+	// The partner's own view surface sits right behind its opening, between the capture and
+	// the view: never draw it into this picture (even if the clip plane is off).
+	Capture->HideComponent(Partner->Surface.Get()); // adds it once
 
 	// Rendered with this frame's camera, before the frame is drawn.
 	Capture->CaptureSceneDeferred();
