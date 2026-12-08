@@ -7,7 +7,8 @@ UEgCharacterMovementComponent::UEgCharacterMovementComponent()
 {
 	// Grey-box defaults; tune in the Blueprint subclass or the details panel.
 	MaxWalkSpeed = 350.f;
-	JumpZVelocity = 420.f;
+	// Just clears a 100 cm block (apex ~108 cm under 980 cm/s^2), Daniel 2026-12-08.
+	JumpZVelocity = 460.f;
 	// No steering in the air: only hands and momentum move you there (input is walking-only too).
 	AirControl = 0.f;
 
