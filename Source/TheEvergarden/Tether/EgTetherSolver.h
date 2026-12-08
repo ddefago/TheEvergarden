@@ -267,6 +267,9 @@ public:
 
 	void RemoveTether(int32 TetherId);
 	void SetMaxLength(int32 TetherId, float MaxLength);
+
+	/** Move the point on the body the tether pulls (the shoulder, or lower while pressing up). */
+	void SetBodyOffset(int32 TetherId, const FVector& BodyLocalOffset);
 	void SetRopeGrip(int32 TetherId, float RopeDistance, bool bPinned);
 	const FEgTether* FindTether(int32 TetherId) const { return Tethers.Find(TetherId); }
 

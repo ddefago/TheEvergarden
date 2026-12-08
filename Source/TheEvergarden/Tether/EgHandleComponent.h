@@ -37,7 +37,53 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Handle")
 	bool bEnabled = true;
 
+	/**
+	 * Length (cm) of a straight edge along the component's local Y axis, centred on it. 0 = a
+	 * point handle (a ring, a rung end, a knob). An edge is a ledge lip or a bar: a hand closes on
+	 * the nearest point of it and slides along it, like along a rope, until it squeezes.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Handle", meta = (ClampMin = "0.0"))
+	float EdgeLength = 0.f;
+
+	/**
+	 * A marked lip: visibly meant to be grabbed. With eg.Edges.All 0 only marked edges can be
+	 * grabbed; with 1 (default) every edge can. Point handles ignore it.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Handle")
+	bool bMarked = false;
+
+	/**
+	 * Squeezing this handle when it's about level with the shoulders or lower turns the pull into
+	 * a press: the body is pushed up over it (mantling). Off for knobs and levers.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Handle")
+	bool bCanPressUp = true;
+
+	/** Hands look for this handle when reaching. Off for the grip points hands place on edges. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Handle")
+	bool bReachable = true;
+
+	/** A grip point a hand placed on an edge: can't be tied to, and isn't drawn as a handle. */
+	bool bIsEdgeGripPoint = false;
+
+	bool IsEdge() const { return EdgeLength > 0.f; }
+
+	/**
+	 * The actor this handle is part of, for doorway crossings. An edge grip point is created by
+	 * the hand (so the character owns it) but sits on the edge's actor.
+	 */
+	AActor* GetHeldActor() const;
+
 	FVector GetGripLocation() const { return GetComponentLocation(); }
+
+	/** The edge's two ends in world space (both the grip location for a point handle). */
+	void GetEdgeEnds(FVector& OutStart, FVector& OutEnd) const;
+
+	/** Nearest grip point to WorldPoint: on the edge for an edge, the grip location for a point. */
+	FVector GetClosestGripLocation(const FVector& WorldPoint) const;
+
+	/** Is grabbing this edge allowed under the current edge mode (eg.Edges.All)? */
+	bool IsEdgeGrippable() const;
 
 	/**
 	 * A hand holding this handle squeezed it fully. Lets a handle be a lever or a knob: doorway
