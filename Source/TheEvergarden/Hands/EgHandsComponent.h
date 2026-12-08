@@ -123,8 +123,8 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FEgHandGripSignature, EEgHandSide, 
  *  - Squeeze while holding: the tether shortens toward MinLength (deeper press = shorter). Ease
  *    off and it relaxes back to ArmLength.
  *  - Let go of reach: release.
- *  - Squeeze a fixed handle once it's about level with the shoulders or lower, and the pull
- *    becomes a press: the point it pulls on the body slides down toward the feet, so the body is
+ *  - Squeeze fixed handles with both hands once they're about level with the shoulders or
+ *    lower, and the pull becomes a press: the point it pulls on the body slides down toward the feet, so the body is
  *    lifted up and over the handle. That is mantling, with no mantle move.
  *
  * Edges (ledge lips, bars: handles with an EdgeLength) are straight handles:
@@ -211,11 +211,11 @@ public:
 	float RopeGripRadius = 12.f;
 
 	/**
-	 * Extra reach (cm) toward a rope below you, standing in for bending down to pick it up off
-	 * the floor. On closing, the rope is pulled up to arm's length.
+	 * Extra reach (cm) toward anything below you (a rope, a ring on the floor, the lip you stand
+	 * on), standing in for crouching to pick it up. Full extra straight down, none level.
 	 */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Hands|Rope", meta = (ClampMin = "0.0"))
-	float RopeStoopReach = 70.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Hands", meta = (ClampMin = "0.0"))
+	float StoopReach = 70.f;
 
 	/** When both rope ends are tied, how much the reach prefers the longer side over where you look (0 = only look). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Hands|Rope", meta = (ClampMin = "0.0"))

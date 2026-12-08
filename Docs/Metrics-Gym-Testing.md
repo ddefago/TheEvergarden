@@ -10,7 +10,7 @@ What's new in the code:
   and the hand closes on the nearest point of it. Holding without squeezing, the hand slides
   along the edge to stay by your shoulder, so moving sideways while hanging shimmies. Squeezing
   pins the hand where it is.
-- **Mantling comes from squeezing.** Hang from a lip and squeeze: you pull up. Once the lip is
+- **Mantling comes from squeezing.** Hang from a lip and squeeze (both hands, since round 2): you pull up. Once the lip is
   about level with your shoulders, keep squeezing and the pull turns into a press: you are
   lifted up and over the lip. There is no mantle button. A magenta debug line shows the press.
   The same works on a waist-high ledge from standing.
@@ -18,6 +18,28 @@ What's new in the code:
 - **Two edge modes** to compare (your choice to make after trying both):
   - `eg.Edges.All 1` (default): every block edge can be grabbed.
   - `eg.Edges.All 0`: only **marked lips** (the dark strips on top edges) can be grabbed.
+
+## Round 2 (after Daniel's first playtest, 2026-12-08)
+
+- **Edges know what they are.** On Play, every block looks around each of its edges. An edge
+  is a lip, for a given floor face, only if that face is open above, the face below it is open
+  (no flush neighbour: no seams), and there's more than a step's drop under it (no stairs).
+  Each edge serves at most the two orientations that stand on its two faces, so you can no
+  longer climb a block's vertical corner. Edges that aren't lips at all are switched off.
+  `eg.Tether.Debug 2` shows them: cyan = lip, grey = off.
+- **Mantling takes both hands.** One squeezing hand pulls; both hands squeezing fixed handles
+  press you up and over.
+- **Crouching pick-up.** Hands reach up to 70 cm further toward things below you: a ring on the
+  floor, a crate handle, the lip you're standing on (grab it, step off, and you hang from it).
+- **Movement input only while walking.** Hanging, falling or jumping, the stick does nothing;
+  only hands and momentum move you. (Air control is now 0.)
+- **Unclench to reach again.** On a rope, letting go of the squeeze (but still holding) makes the
+  hand stretch along the rope again, as when it first grabbed it. Squeeze to pull up, ease off
+  to reach higher.
+- **Rope tied to a box.** The rope and hands can add at most 400 cm/s to a box per frame
+  (`eg.Tether.MaxPushSpeed`), crates use continuous collision so they can't tunnel through
+  walls, and they resist spinning more. This targets the jerking, the bouncing and the box
+  escaping through the wall; tell me if any of it is still there.
 
 ## Getting the new code
 

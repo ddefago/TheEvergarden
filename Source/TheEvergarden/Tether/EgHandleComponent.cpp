@@ -78,3 +78,19 @@ AActor* UEgHandleComponent::GetHeldActor() const
 	}
 	return GetOwner();
 }
+
+bool UEgHandleComponent::ServesUp(const FVector& WorldUp) const
+{
+	if (!IsEdge() || !bLipsKnown)
+	{
+		return true;
+	}
+	for (const FVector& LocalUp : LipUps)
+	{
+		if (FVector::DotProduct(GetComponentQuat().RotateVector(LocalUp), WorldUp) > 0.9f)
+		{
+			return true;
+		}
+	}
+	return false;
+}

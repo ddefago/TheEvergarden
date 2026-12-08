@@ -30,7 +30,9 @@ AEgCrate::AEgCrate()
 	Mesh->SetCollisionProfileName(UCollisionProfile::PhysicsActor_ProfileName);
 	Mesh->SetSimulatePhysics(true);
 	Mesh->SetLinearDamping(0.2f);
-	Mesh->SetAngularDamping(0.8f);
+	Mesh->SetAngularDamping(2.f);
+	// Fast pulls from a rope or hand must not carry the crate through a wall.
+	Mesh->BodyInstance.bUseCCD = true;
 	Mesh->SetCanEverAffectNavigation(false);
 	Mesh->SetGenerateOverlapEvents(true); // so gravity pads notice it
 

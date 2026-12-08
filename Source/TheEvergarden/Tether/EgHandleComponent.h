@@ -69,6 +69,19 @@ public:
 	bool IsEdge() const { return EdgeLength > 0.f; }
 
 	/**
+	 * Edges only: the directions (in this component's space) that count as "up" for this lip,
+	 * one per adjacent face that's a real top: open above, open beside, with a drop under it.
+	 * An edge serves at most the two orientations whose floor is one of its faces. Filled by
+	 * whoever owns the edge (EgBlock looks at its surroundings on BeginPlay); until then, with
+	 * bLipsKnown false, the edge works from any orientation.
+	 */
+	TArray<FVector> LipUps;
+	bool bLipsKnown = false;
+
+	/** Can a body whose up is WorldUp grip this edge? Always true for point handles. */
+	bool ServesUp(const FVector& WorldUp) const;
+
+	/**
 	 * The actor this handle is part of, for doorway crossings. An edge grip point is created by
 	 * the hand (so the character owns it) but sits on the edge's actor.
 	 */

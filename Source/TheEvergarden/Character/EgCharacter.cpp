@@ -10,6 +10,7 @@
 #include "Tether/EgTetherSolver.h"
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/StaticMesh.h"
@@ -145,6 +146,13 @@ void AEgCharacter::Move(const FInputActionValue& Value)
 {
 	const FVector2D Axis = Value.Get<FVector2D>();
 	if (!Controller)
+	{
+		return;
+	}
+
+	// Walking only (Daniel, 2026-12-08): hanging, falling or jumping, the stick does nothing.
+	// In the air, only hands and momentum move you.
+	if (!GetCharacterMovement() || !GetCharacterMovement()->IsMovingOnGround())
 	{
 		return;
 	}
