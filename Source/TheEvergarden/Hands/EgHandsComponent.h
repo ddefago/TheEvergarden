@@ -128,9 +128,10 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FEgHandGripSignature, EEgHandSide, 
  *    lifted up and over the handle. That is mantling, with no mantle move.
  *
  * Edges (ledge lips, bars: handles with an EdgeLength) are straight handles:
- *  - Reach goes to the nearest point of the edge.
- *  - Holding without squeezing, the hand slides along the edge to stay by its shoulder: shimmy.
- *  - Squeezing fixes the hand where it is (and pulls, and presses).
+ *  - Reach goes to the nearest point of the edge, and the hand stays there (ledges have friction).
+ *  - Shimmy: one hand squeezed, the other holding the same edge unsqueezed reaches along it
+ *    (see TickEdgeShimmy). Alternate the squeezes to travel.
+ *  - Squeezing pulls; both hands squeezing presses up.
  *
  * Ropes are a continuous handle:
  *  - Reach goes to the closest point of the rope, then slides along it as far as the arm allows:
@@ -256,9 +257,25 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Hands|Press", meta = (ClampMin = "1.0"))
 	float PressSpeed = 150.f;
 
-	/** How fast (cm/s) a hand holding an edge without squeezing slides along it. */
+	/** How fast (cm/s) a hand reaches along a ledge while shimmying. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Hands", meta = (ClampMin = "1.0"))
-	float EdgeSlideSpeed = 300.f;
+	float EdgeShimmySpeed = 150.f;
+
+	/** A following hand stops this far (cm) short of the other hand on the ledge. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Hands", meta = (ClampMin = "0.0"))
+	float ShimmyHandGap = 25.f;
+
+	/** Both hands must squeeze this long (s) before the press starts. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Hands|Press", meta = (ClampMin = "0.0"))
+	float PressDelay = 0.3f;
+
+	/** Shortest a squeeze pulls a loose thing (a crate handle) to the shoulder (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Hands", meta = (ClampMin = "0.0"))
+	float MinLengthOnLoose = 55.f;
+
+	/** After tying, the rope hand holds this far (cm) along the rope from the knot. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Hands|Rope", meta = (ClampMin = "0.0"))
+	float KnotHandGap = 20.f;
 
 	/** Shoulder positions relative to the actor (X forward, Y right, Z up). Left uses -Y. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Hands")
@@ -312,6 +329,7 @@ private:
 	float GetSqueezeAmount(const FEgHand& Hand) const;
 	FGripTarget FindBestGrip(const FEgHand& Hand) const;
 	void Grab(FEgHand& Hand, UEgHandleComponent* Handle, const FVector& GripLocation);
+	void TickEdgeShimmy(FEgHand& Hand, const UEgHandleComponent& Edge, const FVector& Shoulder, float DeltaTime);
 	void UpdatePress(FEgHand& Hand, const UEgHandleComponent* Handle, bool bCanPress, float Squeeze, float DeltaTime);
 	float GetFeetLocalZ() const;
 	void GrabRope(FEgHand& Hand, int32 RopeId, float RopeDistance);
@@ -327,6 +345,12 @@ private:
 	FEgHand RightHand;
 
 	TWeakObjectPtr<UEgTetherSolver> Solver;
+
+	/** Way along the shared ledge for shimmying: +1 / -1 along the edge, 0 = not chosen yet. */
+	int32 ShimmyDirection = 0;
+
+	/** How long both hands have been squeezing (s). */
+	float BothSqueezeTime = 0.f;
 
 	/** The tie gesture fires once per full double squeeze; let go of a trigger to do it again. */
 	bool bTieGestureLatched = false;
