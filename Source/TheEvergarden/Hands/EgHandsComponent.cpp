@@ -7,6 +7,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/Pawn.h"
 #include "Engine/World.h"
+#include "Engine/Engine.h"
 #include "CollisionQueryParams.h"
 #include "DrawDebugHelpers.h"
 #include "HAL/IConsoleManager.h"
@@ -509,68 +510,105 @@ int32 UEgHandsComponent::ChooseRopeReachDirection(const FEgRopeState& Rope, floa
 
 void UEgHandsComponent::UpdateTieGesture()
 {
-	const bool bBothSqueezed =
-		LeftHand.State == EEgHandState::Holding && RightHand.State == EEgHandState::Holding &&
-		GetSqueezeAmount(LeftHand) >= TieSqueezeThreshold && GetSqueezeAmount(RightHand) >= TieSqueezeThreshold;
+	// Are the hands set up to tie (or untie)? One hand holds a rope near an end (the nearer end,
+	// if both are near), the other holds a handle.
+	auto FindTie = [this](const FEgHand*& OutRopeHand, EEgRopeEnd& OutEnd, UEgHandleComponent*& OutHandle) -> bool
+	{
+		const UEgTetherSolver* S = Solver.Get();
+		if (!S || LeftHand.State != EEgHandState::Holding || RightHand.State != EEgHandState::Holding)
+		{
+			return false;
+		}
 
-	if (!bBothSqueezed)
+		for (const FEgHand* RopeHand : { &LeftHand, &RightHand })
+		{
+			const FEgHand& HandleHand = GetOtherHand(RopeHand->Side);
+			UEgHandleComponent* Handle = HandleHand.Held.Get();
+			const FEgRopeState* Rope = S->FindRope(RopeHand->HeldRopeId);
+			if (!Rope || !Handle)
+			{
+				continue;
+			}
+
+			// The nearer end along the rope, if it's within reach of the hand's grip.
+			const float FromStart = RopeHand->RopeDistance;
+			const float FromEnd = Rope->Length - RopeHand->RopeDistance;
+			const EEgRopeEnd End = FromStart <= FromEnd ? EEgRopeEnd::Start : EEgRopeEnd::End;
+			if (FMath::Min(FromStart, FromEnd) > TieEndTolerance)
+			{
+				continue;
+			}
+
+			// Tie a free end, or untie a knot on this very handle. (An end tied elsewhere is left alone.)
+			const UEgHandleComponent* CurrentTie = Rope->GetTie(End);
+			if (CurrentTie && CurrentTie != Handle)
+			{
+				continue;
+			}
+
+			OutRopeHand = RopeHand;
+			OutEnd = End;
+			OutHandle = Handle;
+			return true;
+		}
+		return false;
+	};
+
+	const FEgHand* RopeHand = nullptr;
+	EEgRopeEnd End = EEgRopeEnd::Start;
+	UEgHandleComponent* Handle = nullptr;
+	const bool bReady = FindTie(RopeHand, End, Handle);
+
+	const float Squeeze = FMath::Min(GetSqueezeAmount(LeftHand), GetSqueezeAmount(RightHand));
+	if (!bReady || Squeeze < TieGestureRelease)
 	{
 		bTieGestureLatched = false;
+	}
+
+	UEgTetherSolver* S = Solver.Get();
+	const FEgRopeState* Rope = bReady && S ? S->FindRope(RopeHand->HeldRopeId) : nullptr;
+	if (!Rope)
+	{
 		return;
 	}
-	if (bTieGestureLatched)
+	const bool bUntie = Rope->GetTie(End) == Handle;
+
+#if ENABLE_DRAW_DEBUG
+	// Ready to tie: a line from the rope end to the handle shows what a double squeeze will do
+	// (green: tie, orange: untie).
+	if (!bTieGestureLatched)
+	{
+		DrawDebugLine(GetWorld(), Rope->GetPoint(Rope->GetEndDistance(End)), Handle->GetGripLocation(),
+			bUntie ? FColor::Orange : FColor::Green, false, -1.f, SDPG_Foreground, 1.5f);
+	}
+#endif
+
+	if (bTieGestureLatched || Squeeze < TieGestureSqueeze)
 	{
 		return;
 	}
 	bTieGestureLatched = true;
 
-	UEgTetherSolver* S = Solver.Get();
-	if (!S)
+	const int32 RopeId = RopeHand->HeldRopeId;
+	const int32 TetherId = RopeHand->TetherId;
+	const bool bPinned = RopeHand->bRopePinned;
+	if (bUntie)
 	{
-		return;
+		S->TieRope(RopeId, End, nullptr);
+	}
+	else
+	{
+		const float EndDistance = Rope->GetEndDistance(End);
+		S->TieRope(RopeId, End, Handle);
+		// The rope hand keeps hold right at the knot.
+		FEgHand& MutableRopeHand = RopeHand == &LeftHand ? LeftHand : RightHand;
+		MutableRopeHand.RopeDistance = EndDistance;
+		S->SetRopeGrip(TetherId, EndDistance, bPinned);
 	}
 
-	// One hand on a rope end, the other on a handle: tie that end to that handle (or untie it,
-	// if that is already the knot).
-	for (FEgHand* RopeHand : { &LeftHand, &RightHand })
+	if (GEngine)
 	{
-		const FEgHand& HandleHand = GetOtherHand(RopeHand->Side);
-		UEgHandleComponent* Handle = HandleHand.Held.Get();
-		const FEgRopeState* Rope = S->FindRope(RopeHand->HeldRopeId);
-		if (!Rope || !Handle)
-		{
-			continue;
-		}
-
-		EEgRopeEnd End = EEgRopeEnd::Start;
-		if (RopeHand->RopeDistance <= TieEndTolerance)
-		{
-			End = EEgRopeEnd::Start;
-		}
-		else if (RopeHand->RopeDistance >= Rope->Length - TieEndTolerance)
-		{
-			End = EEgRopeEnd::End;
-		}
-		else
-		{
-			continue;
-		}
-
-		const int32 RopeId = RopeHand->HeldRopeId;
-		const UEgHandleComponent* CurrentTie = Rope->GetTie(End);
-		if (CurrentTie == Handle)
-		{
-			S->TieRope(RopeId, End, nullptr);
-		}
-		else if (!CurrentTie)
-		{
-			const float EndDistance = Rope->GetEndDistance(End);
-			S->TieRope(RopeId, End, Handle);
-			// The rope hand keeps hold right at the knot.
-			RopeHand->RopeDistance = EndDistance;
-			S->SetRopeGrip(RopeHand->TetherId, EndDistance, RopeHand->bRopePinned);
-		}
-		return;
+		GEngine->AddOnScreenDebugMessage(-1, 2.f, bUntie ? FColor::Orange : FColor::Green, bUntie ? TEXT("Untied") : TEXT("Tied"));
 	}
 }
 

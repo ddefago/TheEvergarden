@@ -44,9 +44,9 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Rope", meta = (ClampMin = "20.0"))
 	float Length = 600.f;
 
-	/** Distance between particles (cm). Smaller = smoother and slower. */
+	/** Distance between particles (cm). Smaller = smoother and slower. Small enough to wrap a 20 cm post snugly. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Rope", meta = (ClampMin = "5.0"))
-	float ParticleSpacing = 15.f;
+	float ParticleSpacing = 8.f;
 
 	/** Rope radius (cm), for drawing and collision. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Rope", meta = (ClampMin = "0.5"))

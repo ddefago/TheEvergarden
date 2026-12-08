@@ -54,6 +54,15 @@ struct FEgTether
 	 */
 	FEgPortalPath PortalPath;
 
+	/**
+	 * Rope grips only: how much shorter (cm) this hand's reach is treated by the heavy layer than
+	 * MaxLength, because the rope can't actually get there. Learned from the rope particles each
+	 * frame (the held point ending up farther than the arm allows: the rope wraps a post more
+	 * tightly than the corners we measure, a doorway frame, ...) and slowly released. It keeps
+	 * the character and the rope agreeing, so the rope is never asked to stretch.
+	 */
+	float RopeShortfall = 0.f;
+
 	bool IsRopeGrip() const { return RopeId != INDEX_NONE; }
 	bool IsValid() const { return Body.IsValid() && (Handle.IsValid() || IsRopeGrip()); }
 	FVector GetBodyPoint() const;
@@ -108,6 +117,12 @@ struct FEgRopeState
 
 	/** Worst link stretch after the last solve (cm past its rest length). Should stay ~0. */
 	float MaxStretch = 0.f;
+
+	/** As FEgTether::RopeShortfall, for the rope between two ties (no hands): learned from link stretch. */
+	float TieShortfall = 0.f;
+
+	/** Total link stretch (cm, summed over the rope) after the last solve. Feeds TieShortfall. */
+	float ChainExcess = 0.f;
 
 	/** Frames in a row the rope has barely moved. Past a threshold it sleeps (no queries, no cost). */
 	int32 QuietFrames = 0;
@@ -170,6 +185,9 @@ struct FEgLightGrip
 
 	/** Carries Anchor (the shoulder) to the side of any doorway where the held rope point is. */
 	FTransform AnchorToRopePoint = FTransform::Identity;
+
+	/** The hand's tether. */
+	int32 TetherId = INDEX_NONE;
 };
 
 /**
@@ -308,8 +326,11 @@ private:
 	};
 
 	void PruneInvalid();
-	/** Solves one rope. Particles that went in through a doorway are listed in OutCrossings (not yet moved). */
-	void SolveRope(FEgRopeState& Rope, int32 RopeId, float DeltaTime, const TArray<FEgLightGrip>& InGrips, const TOptional<FVector>* InTiePositions, TArray<TPair<int32, AEgPortal*>>& OutCrossings) const;
+	/**
+	 * Solves one rope. Particles that went in through a doorway are listed in OutCrossings (not yet
+	 * moved). OutGripExcess[I] is how far (cm) grip I's rope point ended up beyond its arm's reach.
+	 */
+	void SolveRope(FEgRopeState& Rope, int32 RopeId, float DeltaTime, const TArray<FEgLightGrip>& InGrips, const TOptional<FVector>* InTiePositions, TArray<TPair<int32, AEgPortal*>>& OutCrossings, TArray<float>& OutGripExcess) const;
 
 	/** Move a rope particle through a doorway, and keep the paths of hands holding next to it right. */
 	void CrossRopeParticle(int32 RopeId, int32 ParticleIndex, AEgPortal* Portal);

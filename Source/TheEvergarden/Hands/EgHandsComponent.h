@@ -203,9 +203,20 @@ public:
 
 	/** A hand within this distance (cm) of a rope end counts as holding the end, for tying. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Hands|Rope", meta = (ClampMin = "0.0"))
-	float TieEndTolerance = 30.f;
+	float TieEndTolerance = 60.f;
 
-	/** Both squeezes must be at least this deep (0..1) to tie or untie. */
+	/**
+	 * Tying: both squeezes at least this deep (0..1) ties or unties. Then it can't fire again
+	 * until a squeeze drops below TieGestureRelease, so a trigger wobbling near the threshold
+	 * can't tie and immediately untie.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Hands|Rope", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float TieGestureSqueeze = 0.6f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Hands|Rope", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float TieGestureRelease = 0.25f;
+
+	/** A squeeze at least this deep (0..1) works a handle (a doorway knob). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Evergarden|Hands|Rope", meta = (ClampMin = "0.0", ClampMax = "1.0"))
 	float TieSqueezeThreshold = 0.9f;
 
