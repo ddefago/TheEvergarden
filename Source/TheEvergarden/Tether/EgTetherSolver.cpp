@@ -70,6 +70,16 @@ namespace EgSolver
 	static constexpr int32 RopeSleepFrames = 30;
 	static constexpr float RopeSleepSpeed = 1.f; // cm/s: slower than this counts as quiet
 
+	/**
+	 * Shortfall (see FEgTether::RopeShortfall): released at this rate (fraction per second) so a
+	 * hand gets its full reach back once the rope can give it; never more than the cap (cm).
+	 */
+	static constexpr float RopeShortfallRelease = 1.5f;
+	static constexpr float RopeShortfallMax = 60.f;
+
+	/** Rope particles never move faster than this (cm/s): a last guard against a solver kick. */
+	static constexpr float RopeMaxSpeed = 3000.f;
+
 	/** Most corners one stretch of rope between two holders can bend around. */
 	static constexpr int32 RopeMaxWrapPivots = 16;
 
@@ -856,6 +866,13 @@ void UEgTetherSolver::Step(float DeltaTime)
 	};
 
 	const bool bWrap = CVarEgRopeWrap.GetValueOnGameThread() != 0;
+
+	// A hand's reach on a rope as the heavy layer sees it: the arm, less what the rope couldn't
+	// give last frame (it never asks the rope to stretch).
+	auto HeavyReach = [](const FEgTether& Tether)
+	{
+		return FMath::Max(Tether.MaxLength - Tether.RopeShortfall, 0.f);
+	};
 	TArray<FEgWrapPivot> Pivots;
 
 	for (const TPair<int32, FEgRopeState>& RopePair : Ropes)
@@ -939,7 +956,7 @@ void UEgTetherSolver::Step(float DeltaTime)
 				FLoadPoint Load;
 				Load.Distance = Tether.RopeDistance;
 				Load.Point = MakePoint(Tether.Body.Get(), Tether.GetBodyPoint());
-				Load.Reach = Tether.MaxLength;
+				Load.Reach = HeavyReach(Tether);
 				Load.Holder = Tether.Body.Get();
 				Load.ToRoot = HandToRoot(Tether);
 				Loads.Add(Load);
@@ -956,7 +973,9 @@ void UEgTetherSolver::Step(float DeltaTime)
 			{
 				continue; // both hands of the same body: the rope between them pulls on nothing
 			}
-			AddRopeLink(A.Point, B.Point, A.Reach + B.Reach + (B.Distance - A.Distance), A.Distance, B.Distance, A.ToRoot, B.ToRoot);
+			// Between two knots (no hands), what the rope particles couldn't reach is learned on the rope.
+			const float Shortfall = !A.Holder && !B.Holder ? Rope.TieShortfall : 0.f;
+			AddRopeLink(A.Point, B.Point, FMath::Max(A.Reach + B.Reach + (B.Distance - A.Distance) - Shortfall, 0.f), A.Distance, B.Distance, A.ToRoot, B.ToRoot);
 		}
 
 		// Hands letting the rope run through their fingers. The rope can slide until the hand
@@ -1001,12 +1020,12 @@ void UEgTetherSolver::Step(float DeltaTime)
 				// Rope can run out toward the end (or toward the next holder above).
 				// It bends around whatever the rope between the holder and the hand bends around.
 				const float Free = (Above ? Above->Distance : Rope.Length) - Below->Distance;
-				AddRopeLink(Below->Point, Shoulder, Below->Reach + Tether.MaxLength + Free, Below->Distance, S, Below->ToRoot, ShoulderToRoot);
+				AddRopeLink(Below->Point, Shoulder, Below->Reach + HeavyReach(Tether) + Free, Below->Distance, S, Below->ToRoot, ShoulderToRoot);
 			}
 			if (Above)
 			{
 				const float Free = Above->Distance - (Below ? Below->Distance : 0.f);
-				AddRopeLink(Shoulder, Above->Point, Above->Reach + Tether.MaxLength + Free, S, Above->Distance, ShoulderToRoot, Above->ToRoot);
+				AddRopeLink(Shoulder, Above->Point, Above->Reach + HeavyReach(Tether) + Free, S, Above->Distance, ShoulderToRoot, Above->ToRoot);
 			}
 		}
 	}
@@ -1188,6 +1207,7 @@ void UEgTetherSolver::Step(float DeltaTime)
 				Grip.Anchor = PointPosition(MakePoint(Tether.Body.Get(), Tether.GetBodyPoint()));
 				Grip.MaxLength = Tether.MaxLength;
 				Grip.AnchorToRopePoint = Tether.PortalPath.GetAToB();
+				Grip.TetherId = Pair.Key;
 				Grips.Add(Grip);
 			}
 		}
@@ -1210,7 +1230,21 @@ void UEgTetherSolver::Step(float DeltaTime)
 		}
 
 		TArray<TPair<int32, AEgPortal*>> Crossings;
-		SolveRope(Rope, RopePair.Key, Dt, Grips, TiePositions, Crossings);
+		TArray<float> GripExcess;
+		SolveRope(Rope, RopePair.Key, Dt, Grips, TiePositions, Crossings, GripExcess);
+
+		// Where the rope particles couldn't reach what the character and crates were allowed to
+		// do, learn it, so next frame they are held back by that much instead of the rope stretching.
+		const float Release = FMath::Exp(-RopeShortfallRelease * Dt);
+		for (int32 G = 0; G < Grips.Num() && G < GripExcess.Num(); ++G)
+		{
+			if (FEgTether* Tether = Tethers.Find(Grips[G].TetherId))
+			{
+				Tether->RopeShortfall = FMath::Clamp(Tether->RopeShortfall * Release + GripExcess[G], 0.f, RopeShortfallMax);
+			}
+		}
+		Rope.TieShortfall = FMath::Clamp(Rope.TieShortfall * Release + Rope.ChainExcess, 0.f, RopeShortfallMax);
+
 		for (const TPair<int32, AEgPortal*>& Crossing : Crossings)
 		{
 			CrossRopeParticle(RopePair.Key, Crossing.Key, Crossing.Value);
@@ -1238,8 +1272,11 @@ void UEgTetherSolver::CrossRopeParticle(int32 RopeId, int32 ParticleIndex, AEgPo
 	}
 }
 
-void UEgTetherSolver::SolveRope(FEgRopeState& Rope, int32 RopeId, float DeltaTime, const TArray<FEgLightGrip>& InGrips, const TOptional<FVector>* InTiePositions, TArray<TPair<int32, AEgPortal*>>& OutCrossings) const
+void UEgTetherSolver::SolveRope(FEgRopeState& Rope, int32 RopeId, float DeltaTime, const TArray<FEgLightGrip>& InGrips, const TOptional<FVector>* InTiePositions, TArray<TPair<int32, AEgPortal*>>& OutCrossings, TArray<float>& OutGripExcess) const
 {
+	OutGripExcess.Init(0.f, InGrips.Num());
+	Rope.ChainExcess = 0.f;
+
 	using namespace EgSolver;
 	using namespace EgGeometry;
 	TRACE_CPUPROFILER_EVENT_SCOPE(EgTetherSolver_SolveRope);
@@ -1621,7 +1658,9 @@ void UEgTetherSolver::SolveRope(FEgRopeState& Rope, int32 RopeId, float DeltaTim
 			if (Hit.bStartPenetrating)
 			{
 				// Something moved into the rope (a crate): push the particle out of it.
+				// Keep the velocity it had: being pushed out must not fling it.
 				const FVector Out = Safe[I] + Hit.Normal * (Hit.PenetrationDepth + RopeSkin);
+				Particle.PrevPosition = Out - (Particle.Position - Particle.PrevPosition);
 				Particle.Position = Out;
 				Safe[I] = Out;
 				AddParticleContact(I, Out, Hit.Normal);
@@ -1827,9 +1866,42 @@ void UEgTetherSolver::SolveRope(FEgRopeState& Rope, int32 RopeId, float DeltaTim
 			const FVector Kept = Tangential * (1.f - RopeFriction) + Normal * FMath::Max(IntoSurface, 0.f);
 			Particle.PrevPosition = Particle.Position - Kept;
 		}
+
+		// Speed limit: constraint fights (a rope pinched between things) can't fling it.
+		const float MaxStep = RopeMaxSpeed * H;
+		for (int32 I = 0; I < Num; ++I)
+		{
+			FEgRopeParticle& Particle = P[I];
+			const FVector Step = Particle.Position - Particle.PrevPosition;
+			if (Step.SizeSquared() > MaxStep * MaxStep)
+			{
+				Particle.PrevPosition = Particle.Position - Step.GetClampedToMaxSize(MaxStep);
+			}
+		}
 	}
 
 	Rope.MaxStretch = WorstStretch;
+
+	// What the rope couldn't give: each hand's held point beyond its arm, and total link stretch.
+	// The heavy layer holds things back by this much next frame (see RopeShortfall).
+	for (int32 G = 0; G < Grips.Num(); ++G)
+	{
+		const FEgLightGrip& Grip = Grips[G];
+		const float F = FMath::Clamp(Grip.Distance, 0.f, Rope.Length) / Seg;
+		const int32 I = FMath::Clamp(FMath::FloorToInt(F), 0, Last - 1);
+		const float T = FMath::Clamp(F - I, 0.f, 1.f);
+		const FVector Held = FMath::Lerp(P[I].Position, P[I + 1].Position, T);
+		OutGripExcess[G] = FMath::Max(0.f, (float)FVector::Dist(Held, Grip.Anchor) - Grip.MaxLength - RopeStretchTolerance);
+	}
+	// (Only once some link is really stretched: the tiny leftovers the solver tolerates on every
+	// link would otherwise add up along a long rope.)
+	if (WorstStretch > 2.f * RopeStretchTolerance)
+	{
+		for (int32 I = 0; I < Last; ++I)
+		{
+			Rope.ChainExcess += FMath::Max(0.f, (float)FVector::Dist(P[I].Position, P[I + 1].Position) - Seg);
+		}
+	}
 
 	// Back from rope space to where each particle really is.
 	if (bPortals)
@@ -2194,8 +2266,18 @@ void UEgTetherSolver::DrawDebug() const
 		{
 			const FEgRopeState& Rope = Pair.Value;
 			const bool bAsleep = Rope.QuietFrames >= EgSolver::RopeSleepFrames;
+			// "Held back": how much shorter than the rope's own length the character and crates
+			// are being kept, because the rope wraps something more tightly than measured.
+			float HeldBack = Rope.TieShortfall;
+			for (const TPair<int32, FEgTether>& TetherPair : Tethers)
+			{
+				if (TetherPair.Value.RopeId == Pair.Key)
+				{
+					HeldBack = FMath::Max(HeldBack, TetherPair.Value.RopeShortfall);
+				}
+			}
 			GEngine->AddOnScreenDebugMessage(int32(0x4567000) + Line++, 0.f, Rope.MaxStretch > 0.5f ? FColor::Red : FColor::Silver,
-				FString::Printf(TEXT("Rope %d: worst link stretch %.2f cm%s"), Pair.Key, Rope.MaxStretch, bAsleep ? TEXT(" (asleep)") : TEXT("")));
+				FString::Printf(TEXT("Rope %d: worst link stretch %.2f cm, held back %.1f cm%s"), Pair.Key, Rope.MaxStretch, HeldBack, bAsleep ? TEXT(" (asleep)") : TEXT("")));
 		}
 	}
 
