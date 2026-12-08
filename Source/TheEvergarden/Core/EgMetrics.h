@@ -33,7 +33,7 @@ namespace EgMetrics
 	inline constexpr float BodyRadius = 35.f;
 	inline constexpr float ShoulderHeight = 145.f; // above the feet
 	inline constexpr float ArmLength = 95.f;       // shoulder to grip
-	inline constexpr float JumpApex = 90.f;        // JumpZVelocity 420 under 980 cm/s^2
+	inline constexpr float JumpApex = 108.f;       // JumpZVelocity 460 under 980 cm/s^2: just clears 100 cm
 
 	/** Highest step walked up without hands. Voxel stairs use 1u steps, so this sits just above. */
 	inline constexpr float StepHeight = 55.f;
@@ -42,7 +42,7 @@ namespace EgMetrics
 	inline constexpr float StandingReach = ShoulderHeight + ArmLength; // 240
 
 	/** Highest lip a jumping hand reaches. */
-	inline constexpr float JumpReach = StandingReach + JumpApex; // 330
+	inline constexpr float JumpReach = StandingReach + JumpApex; // 348
 
 	// ---- Things ---------------------------------------------------------------------------------
 

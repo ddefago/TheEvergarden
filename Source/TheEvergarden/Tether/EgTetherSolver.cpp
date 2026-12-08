@@ -741,6 +741,9 @@ void UEgTetherSolver::Step(float DeltaTime)
 		FTransform BToA = FTransform::Identity;
 		bool bThroughPortal = false;
 
+		/** Exactly MaxLength, never shorter either: two points on the same rigid physics object. */
+		bool bRigid = false;
+
 		int32 NumPoints() const { return Via.Num() + 2; }
 		const FPoint& GetPoint(int32 K) const { return K == 0 ? A : (K == Via.Num() + 1 ? B : Via[K - 1]); }
 	};
@@ -1071,6 +1074,29 @@ void UEgTetherSolver::Step(float DeltaTime)
 	TArray<FVector, TInlineAllocator<8>> Dirs;
 	TArray<FVector, TInlineAllocator<8>> Gradients;
 
+	// Points on the same physics object (a crate held by one handle and tied by another) are
+	// solved as separate points, so join them rigidly: whatever holds one end of the crate is
+	// held back by whatever holds the other. Without this, holding a rope-tied crate and walking
+	// away dragged it past the rope's length (Daniel, 2026-12-08).
+	for (int32 I = 0; I < Bodies.Num(); ++I)
+	{
+		for (int32 J = I + 1; J < Bodies.Num(); ++J)
+		{
+			if (!Bodies[I].Physics || Bodies[I].Physics != Bodies[J].Physics)
+			{
+				continue;
+			}
+			FLink Link;
+			Link.A.Body = I;
+			Link.A.Start = Bodies[I].Now + Bodies[I].Velocity * Dt;
+			Link.B.Body = J;
+			Link.B.Start = Bodies[J].Now + Bodies[J].Velocity * Dt;
+			Link.MaxLength = FVector::Dist(Bodies[I].Now, Bodies[J].Now);
+			Link.bRigid = true;
+			Links.Add(Link);
+		}
+	}
+
 	// Gauss-Seidel: project each stretched link in turn, split by inverse mass.
 	for (int32 Iter = 0; Iter < HeavyIterations; ++Iter)
 	{
@@ -1112,7 +1138,8 @@ void UEgTetherSolver::Step(float DeltaTime)
 
 			const FVector Delta = LinkPointPosition(Link, 1) - PointPosition(Link.A);
 			const float Dist = Delta.Size();
-			if (Dist <= Link.MaxLength + UE_KINDA_SMALL_NUMBER)
+			if (Link.bRigid ? (Dist < UE_KINDA_SMALL_NUMBER || FMath::IsNearlyEqual(Dist, Link.MaxLength, 0.1f))
+				: Dist <= Link.MaxLength + UE_KINDA_SMALL_NUMBER)
 			{
 				continue;
 			}
