@@ -169,9 +169,12 @@ void UEgHandsComponent::TickComponent(float DeltaTime, ELevelTick TickType, FAct
 	// other (shimmying) overlaps briefly, and mustn't start a mantle.
 	BothSqueezeTime = GetSqueezeAmount(LeftHand) > 0.f && GetSqueezeAmount(RightHand) > 0.f ? BothSqueezeTime + DeltaTime : 0.f;
 
-	// The shimmy way lasts while both hands stay on one ledge.
+	// The shimmy way lasts while both hands stay on one ledge, until you hang freely (no squeeze
+	// on either hand) for ShimmyResetTime; then the next reach picks the way again.
+	const bool bNoSqueeze = GetSqueezeAmount(LeftHand) <= 0.f && GetSqueezeAmount(RightHand) <= 0.f;
+	FreeHangTime = bNoSqueeze ? FreeHangTime + DeltaTime : 0.f;
 	const UEgHandleComponent* LeftEdge = LeftHand.HeldEdge.Get();
-	if (!LeftEdge || LeftEdge != RightHand.HeldEdge.Get())
+	if (!LeftEdge || LeftEdge != RightHand.HeldEdge.Get() || FreeHangTime >= ShimmyResetTime)
 	{
 		ShimmyDirection = 0;
 	}
