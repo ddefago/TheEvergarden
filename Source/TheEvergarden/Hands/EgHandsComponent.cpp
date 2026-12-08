@@ -165,6 +165,17 @@ void UEgHandsComponent::TickComponent(float DeltaTime, ELevelTick TickType, FAct
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 
+	// Both hands squeezing for a moment = press up. Passing the squeeze from one hand to the
+	// other (shimmying) overlaps briefly, and mustn't start a mantle.
+	BothSqueezeTime = GetSqueezeAmount(LeftHand) > 0.f && GetSqueezeAmount(RightHand) > 0.f ? BothSqueezeTime + DeltaTime : 0.f;
+
+	// The shimmy way lasts while both hands stay on one ledge.
+	const UEgHandleComponent* LeftEdge = LeftHand.HeldEdge.Get();
+	if (!LeftEdge || LeftEdge != RightHand.HeldEdge.Get())
+	{
+		ShimmyDirection = 0;
+	}
+
 	TickHand(LeftHand, DeltaTime);
 	TickHand(RightHand, DeltaTime);
 	UpdateTieGesture();
@@ -220,14 +231,17 @@ void UEgHandsComponent::TickHand(FEgHand& Hand, float DeltaTime)
 			{
 				const float Squeeze = GetSqueezeAmount(Hand);
 
-				// On an edge without squeezing, the hand slides along it to stay by its shoulder.
+				// Ledges have friction: a hand on an edge stays where it closed, and the body's
+				// momentum swings it instead (Daniel, 2026-12-08). It only moves to shimmy.
 				if (bOnEdge && Squeeze <= 0.f)
 				{
-					const FVector Want = Edge->GetClosestGripLocation(Shoulder);
-					Handle->SetWorldLocation(FMath::VInterpConstantTo(Handle->GetComponentLocation(), Want, DeltaTime, EdgeSlideSpeed));
+					TickEdgeShimmy(Hand, *Edge, Shoulder, DeltaTime);
 				}
 
-				const float TargetLength = FMath::Lerp(ArmLength, MinLength, Squeeze);
+				// Something loose (a crate) is only pulled in to arm's bend, never into the body,
+				// where the two collide and fling each other about.
+				const float MinHere = IsOnFixedThing(Handle) ? MinLength : FMath::Max(MinLength, MinLengthOnLoose);
+				const float TargetLength = FMath::Lerp(ArmLength, MinHere, Squeeze);
 				Hand.Length = FMath::FInterpConstantTo(Hand.Length, TargetLength, DeltaTime, SqueezeSpeed);
 				if (UEgTetherSolver* S = Solver.Get())
 				{
@@ -533,6 +547,50 @@ void UEgHandsComponent::Grab(FEgHand& Hand, UEgHandleComponent* Handle, const FV
 	OnGrip.Broadcast(Hand.Side, Handle);
 }
 
+void UEgHandsComponent::TickEdgeShimmy(FEgHand& Hand, const UEgHandleComponent& Edge, const FVector& Shoulder, float DeltaTime)
+{
+	// Shimmy (Daniel, 2026-12-08): with one hand squeezed on a ledge, the other hand, holding
+	// the same ledge without squeezing, reaches along it. The first hand to reach sets the way
+	// (away from the squeezed hand); after that, whichever hand is let go of follows the same
+	// way, stopping short of the other. Squeeze R + reach L: L goes left. Squeeze L + reach R: R
+	// follows left. Start with the other hand and you travel right. Letting go resets it.
+	const FEgHand& Other = GetOtherHand(Hand.Side);
+	const UEgHandleComponent* OtherGrip = Other.Held.Get();
+	if (!OtherGrip || Other.HeldEdge.Get() != &Edge || GetSqueezeAmount(Other) <= 0.f || !Hand.Held.IsValid())
+	{
+		return;
+	}
+
+	FVector Start, End;
+	Edge.GetEdgeEnds(Start, End);
+	const FVector Along = (End - Start).GetSafeNormal();
+	if (Along.IsNearlyZero())
+	{
+		return;
+	}
+
+	UEgHandleComponent* Grip = Hand.Held.Get();
+	const FVector Here = Grip->GetComponentLocation();
+	const float OtherAhead = FVector::DotProduct(OtherGrip->GetComponentLocation() - Here, Along);
+	if (ShimmyDirection == 0)
+	{
+		ShimmyDirection = OtherAhead > 0.f ? -1 : 1;
+	}
+
+	const FVector Dir = Along * float(ShimmyDirection);
+	float Step = EdgeShimmySpeed * DeltaTime;
+	const float Ahead = OtherAhead * float(ShimmyDirection);
+	if (Ahead > 0.f)
+	{
+		Step = FMath::Min(Step, FMath::Max(Ahead - ShimmyHandGap, 0.f)); // following: don't pass the other hand
+	}
+	const FVector Next = Edge.GetClosestGripLocation(Here + Dir * Step);
+	if (FVector::Dist(Shoulder, Next) <= ArmLength)
+	{
+		Grip->SetWorldLocation(Next);
+	}
+}
+
 float UEgHandsComponent::GetFeetLocalZ() const
 {
 	const ACharacter* Character = Cast<ACharacter>(GetOwner());
@@ -563,7 +621,7 @@ void UEgHandsComponent::UpdatePress(FEgHand& Hand, const UEgHandleComponent* Han
 
 	FVector Desired = GetShoulderLocalOffset(Hand.Side);
 	Hand.bPressing = false;
-	if (bCanPress && Squeeze > 0.f && bOtherSqueezes)
+	if (bCanPress && Squeeze > 0.f && bOtherSqueezes && BothSqueezeTime >= PressDelay)
 	{
 		const FVector GripLocal = Owner->GetActorTransform().InverseTransformPosition(Handle->GetGripLocation());
 		if (GripLocal.Z < Desired.Z + PressStartAbove)
@@ -731,10 +789,12 @@ void UEgHandsComponent::UpdateTieGesture()
 	{
 		const float EndDistance = Rope->GetEndDistance(End);
 		S->TieRope(RopeId, End, Handle);
-		// The rope hand keeps hold right at the knot.
+		// The rope hand keeps hold just past the knot. Right on it, hand and knot pinned the same
+		// rope point in two places and everything flung about until the squeeze was let go.
 		FEgHand& MutableRopeHand = RopeHand == &LeftHand ? LeftHand : RightHand;
-		MutableRopeHand.RopeDistance = EndDistance;
-		S->SetRopeGrip(TetherId, EndDistance, bPinned);
+		const float HoldDistance = FMath::Clamp(End == EEgRopeEnd::Start ? EndDistance + KnotHandGap : EndDistance - KnotHandGap, 0.f, Rope->Length);
+		MutableRopeHand.RopeDistance = HoldDistance;
+		S->SetRopeGrip(TetherId, HoldDistance, bPinned);
 	}
 
 	if (GEngine)

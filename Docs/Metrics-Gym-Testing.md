@@ -10,7 +10,8 @@ What's new in the code:
   and the hand closes on the nearest point of it. Holding without squeezing, the hand slides
   along the edge to stay by your shoulder, so moving sideways while hanging shimmies. Squeezing
   pins the hand where it is.
-- **Mantling comes from squeezing.** Hang from a lip and squeeze (both hands, since round 2): you pull up. Once the lip is
+- **Mantling comes from squeezing.** Hang from a lip and squeeze (both hands, since round 2): you pull up.
+  (Round 3: hands no longer slide along edges on their own; see Round 3 for shimmying.) Once the lip is
   about level with your shoulders, keep squeezing and the pull turns into a press: you are
   lifted up and over the lip. There is no mantle button. A magenta debug line shows the press.
   The same works on a waist-high ledge from standing.
@@ -40,6 +41,20 @@ What's new in the code:
   (`eg.Tether.MaxPushSpeed`), crates use continuous collision so they can't tunnel through
   walls, and they resist spinning more. This targets the jerking, the bouncing and the box
   escaping through the wall; tell me if any of it is still there.
+
+## Round 3
+
+- **Ledges have friction.** A hand on a ledge stays exactly where it closed; your momentum swings
+  the body instead of sliding the hand.
+- **Shimmy.** Hanging with both hands on one ledge: squeeze R and hold L without squeezing, and
+  L reaches left along the ledge. Then squeeze L and ease R: R follows left (stopping 25 cm short
+  of L). Repeat to travel left. Start with L squeezed instead and you travel right. Letting go
+  with a hand resets the direction.
+- **Mantle needs a deliberate double squeeze**: both hands for 0.3 s, so passing the squeeze from
+  hand to hand while shimmying doesn't start one.
+- **Tying and crates.** After tying, the rope hand holds 20 cm from the knot (holding the knot
+  itself made the rope fight itself). Squeezing a crate's handle only pulls it to 55 cm from your
+  shoulder, so it no longer crashes into your body.
 
 ## Getting the new code
 
