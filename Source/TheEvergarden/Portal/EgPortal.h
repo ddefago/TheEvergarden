@@ -7,6 +7,7 @@
 #include "Engine/EngineTypes.h"
 #include "EgPortal.generated.h"
 
+class APlayerController;
 class UEgHandleComponent;
 class UMaterialInstanceDynamic;
 class UMaterialInterface;
@@ -155,6 +156,7 @@ protected:
 private:
 	void ApplyDoorVisuals();
 	void UpdateView();
+	float GetEffectiveHorizontalFOV(const struct FMinimalViewInfo& View, const APlayerController* PC) const;
 	void EnsureRenderTarget();
 	UMaterialInterface* GetOrBuildSurfaceMaterial();
 	void HandleKnobSqueezed(UEgHandleComponent* Handle);

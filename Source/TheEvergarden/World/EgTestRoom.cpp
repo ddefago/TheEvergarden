@@ -328,6 +328,10 @@ void AEgTestRoom::BuildMilestone3Props(const FActorSpawnParameters& Params)
 	const float FrontX = GetLedgeFrontX();
 
 	// ---- Gravity pads: two on every edge of the room, one on each side ----------------------
+	// Off (Daniel, 2026-12-08): gravity only changes through doorways. The pads also changed the
+	// gravity of crates dragged or sliding across them, which looked like gravity changing by
+	// itself. The class (AEgGravityPad) is kept; flip this to bring them back for a test.
+	constexpr bool bBuildGravityPads = false;
 	// Walking (or sliding a crate) from one surface into the next touches the next surface's
 	// pad, and that surface becomes your floor. Each face's pads share a colour.
 
@@ -355,7 +359,7 @@ void AEgTestRoom::BuildMilestone3Props(const FActorSpawnParameters& Params)
 	// The ledge fills the bottom of the +X side; pads there would be buried in it.
 	const FBox LedgeBox(FVector(FrontX - 5.f, -S - 5.f, -5.f), FVector(S + 5.f, S + 5.f, LedgeHeight + 5.f));
 
-	for (int32 A = 0; A < 6; ++A)
+	for (int32 A = 0; bBuildGravityPads && A < 6; ++A)
 	{
 		for (int32 B = A + 1; B < 6; ++B)
 		{
