@@ -4,10 +4,13 @@
 
 #include "CoreMinimal.h"
 #include "Subsystems/WorldSubsystem.h"
+#include "Portal/EgPortalPath.h"
 #include "EgTetherSolver.generated.h"
 
+class AEgPortal;
 class UEgHandleComponent;
 class UPrimitiveComponent;
+struct FCollisionQueryParams;
 
 /**
  * One held hand: a point on a body (the shoulder) may not be farther than MaxLength from what
@@ -44,6 +47,12 @@ struct FEgTether
 
 	/** Current allowed distance in cm. Hands shorten it to squeeze. */
 	float MaxLength = 0.f;
+
+	/**
+	 * Doorways between the body (A) and what it holds (B), when one of them has gone through a
+	 * doorway since the hand closed. The tether is measured straight through them.
+	 */
+	FEgPortalPath PortalPath;
 
 	bool IsRopeGrip() const { return RopeId != INDEX_NONE; }
 	bool IsValid() const { return Body.IsValid() && (Handle.IsValid() || IsRopeGrip()); }
@@ -97,15 +106,58 @@ struct FEgRopeState
 	/** The actor that owns the rope (its collision is ignored by the particles). */
 	TWeakObjectPtr<AActor> Owner;
 
+	/** Worst link stretch after the last solve (cm past its rest length). Should stay ~0. */
+	float MaxStretch = 0.f;
+
+	/** Frames in a row the rope has barely moved. Past a threshold it sleeps (no queries, no cost). */
+	int32 QuietFrames = 0;
+
+	/**
+	 * Ropes through doorways. Every particle sits where it really is (its own side of any
+	 * doorway). SegmentPaths[I] holds the doorways between particle I and I+1; empty arrays mean
+	 * the whole rope is on one side. ParticleToRoot[I] carries positions from particle I's side
+	 * to particle 0's side ("rope space"): there the rope is one unbroken chain, and that is where
+	 * its constraints are solved. Collision is always checked on each particle's own side.
+	 */
+	TArray<FEgPortalPath> SegmentPaths;
+	TArray<FTransform> ParticleToRoot;
+
+	bool HasPortals() const { return ParticleToRoot.Num() > 0; }
+	FTransform GetParticleToRoot(int32 I) const { return HasPortals() && ParticleToRoot.IsValidIndex(I) ? ParticleToRoot[I] : FTransform::Identity; }
+
+	/** Carries particle I+1's side to particle I's side. */
+	FTransform GetSegmentBToA(int32 I) const;
+
+	/** Which particle's side a point at Distance is on: the first particle of its segment. */
+	int32 GetSpaceIndex(float Distance) const;
+
+	/** Particle I went in through Portal: move it (and its own gravity) to the far side. */
+	void OnParticleCrossed(int32 I, AEgPortal* Portal);
+
+	/** Recompute ParticleToRoot from SegmentPaths (clears both when no doorway is left). */
+	void RebuildPortalTransforms();
+
+	/** Does any part of the rope run through this doorway? */
+	bool UsesPortal(const AEgPortal* Portal) const;
+
+	/** Does the rope between these distances run through any doorway? */
+	bool HasPortalsBetween(float From, float To) const;
+
 	float GetEndDistance(EEgRopeEnd End) const { return End == EEgRopeEnd::Start ? 0.f : Length; }
 	UEgHandleComponent* GetTie(EEgRopeEnd End) const { return Ties[End == EEgRopeEnd::Start ? 0 : 1].Get(); }
 	bool IsTied(EEgRopeEnd End) const { return GetTie(End) != nullptr; }
 
-	/** World point at a distance along the rope (clamped to the ends). */
+	/** World point at a distance along the rope (clamped to the ends), on particle GetSpaceIndex(Distance)'s side. */
 	FVector GetPoint(float Distance) const;
 
-	/** Closest point on the rope to Point. Searches every segment, or only segments near AroundDistance if Window > 0. */
+	/**
+	 * Closest point on the rope to Point. Searches every segment, or only segments near
+	 * AroundDistance if Window > 0. Each segment is checked on its own side of any doorway.
+	 */
 	float FindNearestDistance(const FVector& Point, float AroundDistance = 0.f, float Window = 0.f) const;
+
+	/** As FindNearestDistance, with Point given in rope space (particle 0's side). */
+	float FindNearestDistanceInRopeSpace(const FVector& RootPoint, float AroundDistance, float Window) const;
 };
 
 /** A hand on a rope, as the rope particles see it: the rope must come within MaxLength of Anchor. */
@@ -115,6 +167,19 @@ struct FEgLightGrip
 	float Distance = 0.f;
 	FVector Anchor = FVector::ZeroVector;
 	float MaxLength = 0.f;
+
+	/** Carries Anchor (the shoulder) to the side of any doorway where the held rope point is. */
+	FTransform AnchorToRopePoint = FTransform::Identity;
+};
+
+/**
+ * A corner a rope bends around between two holders, found by line of sight along its particles.
+ * Component is what it bends around: static geometry, or a physics object (which then gets pushed).
+ */
+struct FEgWrapPivot
+{
+	FVector Location = FVector::ZeroVector;
+	UPrimitiveComponent* Component = nullptr;
 };
 
 /** A tether on a character that is pulled tight, for removing velocity that would stretch it. */
@@ -137,10 +202,16 @@ struct FEgTautLink
  *     D between two holders is just a tether of length D, so a hand on a rope tied to a crate
  *     pulls the crate exactly like a very long arm. Corrections are split by inverse mass:
  *     anchors don't move, crates take most, characters take what's left.
+ *     Rope between two holders is measured the way it actually runs: around the corners it
+ *     bends over (found by line of sight along its particles). A corner on a physics object is
+ *     itself pushed by the tension, so a rope pulled over a crate drags or lifts it.
  *
  *  2. Light things: the rope particles. They fall, collide, and are pulled into place by the
  *     heavy things (ties and hands), but are too light to push them back. Their job is the rope's
  *     shape and where it can be grabbed.
+ *     Links are hard: solved last, then re-solved until no link is longer than its rest length.
+ *     Particles and the segments between them are swept against the world every substep, and
+ *     segments keep a rope's width from each other (self-collision). Still ropes sleep.
  *
  * The character's share is not applied here: UEgCharacterMovementComponent calls Step() from its
  * own movement update and applies the correction with a sweep, so walls still block.
@@ -206,6 +277,23 @@ public:
 	/** Tethers on Body that ended this frame's solve pulled tight. */
 	void GetTautLinks(const USceneComponent* Body, TArray<FEgTautLink>& OutLinks) const;
 
+	// Doorways
+
+	/** An actor just went through Portal: tethers held by it, or holding onto it, now run through that doorway. */
+	void NotifyPortalCrossing(const AActor* Actor, AEgPortal* Portal);
+
+	/** The rope point at Distance, on the holding body's side of any doorway (for hands). */
+	FVector GetRopePointForTether(int32 TetherId, float Distance) const;
+
+	/** Nearest rope distance to a point given on the holding body's side (for a sliding hand). */
+	float FindNearestRopeDistanceForTether(int32 TetherId, const FVector& BodyPoint, float AroundDistance, float Window) const;
+
+	/** Does any tether or rope run through this doorway (either end)? A doorway can't close on it. */
+	bool IsPortalInUse(const AEgPortal* Portal) const;
+
+	/** Is a rope tied to one of this actor's handles? Such things don't go through doorways yet. */
+	bool IsTiedToRope(const AActor* Actor) const;
+
 	/** Points every Spacing cm along a polyline (continuing straight past its end). Used for rope layout and previews. */
 	static void LayOutAlongPath(const TArray<FVector>& Path, float Spacing, int32 Segments, TArray<FVector>& OutPoints);
 
@@ -220,13 +308,31 @@ private:
 	};
 
 	void PruneInvalid();
-	void SolveRope(FEgRopeState& Rope, int32 RopeId, float DeltaTime, const TArray<FEgLightGrip>& Grips, const TOptional<FVector>* TiePositions) const;
+	/** Solves one rope. Particles that went in through a doorway are listed in OutCrossings (not yet moved). */
+	void SolveRope(FEgRopeState& Rope, int32 RopeId, float DeltaTime, const TArray<FEgLightGrip>& InGrips, const TOptional<FVector>* InTiePositions, TArray<TPair<int32, AEgPortal*>>& OutCrossings) const;
+
+	/** Move a rope particle through a doorway, and keep the paths of hands holding next to it right. */
+	void CrossRopeParticle(int32 RopeId, int32 ParticleIndex, AEgPortal* Portal);
+
+	/**
+	 * Corners the rope bends around between two distances along it, in order from From to To.
+	 * Walks the particles keeping line of sight from the last corner; where it breaks, the last
+	 * visible particle is a corner. Empty when the rope between them runs free.
+	 */
+	void FindWrapPivots(const FEgRopeState& Rope, float From, float To, const FCollisionQueryParams& QueryParams, TArray<FEgWrapPivot>& OutPivots) const;
+
+	/** Whether a moving physics object is near a sleeping rope (and so might push it). */
+	bool IsRopeDisturbed(const FEgRopeState& Rope) const;
+
 	void DrawDebug() const;
 
 	TArray<TWeakObjectPtr<UEgHandleComponent>> Handles;
 	TMap<int32, FEgTether> Tethers;
 	TMap<int32, FEgRopeState> Ropes;
 	TMap<const USceneComponent*, FBodyResult> BodyResults;
+
+	/** Rope links that bend around corners this frame (holder, corners..., holder), for debug drawing. */
+	TArray<TArray<FVector>> DebugWrapPaths;
 
 	int32 NextTetherId = 1;
 	int32 NextRopeId = 1;

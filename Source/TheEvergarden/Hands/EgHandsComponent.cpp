@@ -70,6 +70,15 @@ void UEgHandsComponent::ReleaseAll()
 	Release(RightHand);
 }
 
+void UEgHandsComponent::OnOwnerCrossedPortal(const FQuat& Rotation)
+{
+	for (FEgHand* Hand : { &LeftHand, &RightHand })
+	{
+		// Offsets are kept in world space: turn them with the body so a free hand stays put.
+		Hand->OffsetFromShoulder = Rotation.RotateVector(Hand->OffsetFromShoulder);
+	}
+}
+
 bool UEgHandsComponent::IsHoldingAnything() const
 {
 	return LeftHand.State == EEgHandState::Holding || RightHand.State == EEgHandState::Holding;
@@ -177,6 +186,21 @@ void UEgHandsComponent::TickHand(FEgHand& Hand, float DeltaTime)
 					S->SetMaxLength(Hand.TetherId, Hand.Length);
 				}
 				Hand.Location = Handle->GetGripLocation();
+
+				// A full squeeze works the handle (a doorway knob opens or closes its doorway).
+				const bool bFullSqueeze = GetSqueezeAmount(Hand) >= TieSqueezeThreshold;
+				if (bFullSqueeze && !Hand.bHandleSqueezeLatched)
+				{
+					Hand.bHandleSqueezeLatched = true;
+					if (UEgHandleComponent* Squeezed = Hand.Held.Get())
+					{
+						Squeezed->OnSqueezed.Broadcast(Squeezed);
+					}
+				}
+				else if (!bFullSqueeze)
+				{
+					Hand.bHandleSqueezeLatched = false;
+				}
 				return;
 			}
 		}
@@ -251,7 +275,7 @@ bool UEgHandsComponent::TickRopeHold(FEgHand& Hand, float DeltaTime)
 	{
 		// Just closed on the rope: keep reaching along it until the arm is straight or the rope ends.
 		const float Next = FMath::Clamp(Hand.RopeDistance + Hand.RopeReachDirection * ReachSpeed * DeltaTime, 0.f, Rope->Length);
-		if (Next != Hand.RopeDistance && FVector::Dist(Shoulder, Rope->GetPoint(Next)) <= ArmLength)
+		if (Next != Hand.RopeDistance && FVector::Dist(Shoulder, S->GetRopePointForTether(Hand.TetherId, Next)) <= ArmLength)
 		{
 			Hand.RopeDistance = Next;
 		}
@@ -265,15 +289,16 @@ bool UEgHandsComponent::TickRopeHold(FEgHand& Hand, float DeltaTime)
 		// The rope runs through the fingers: the hand stays where the arm holds it, and finds
 		// the rope there. Fall, and the hand slides up the rope until it reaches the end.
 		const FVector Desired = Shoulder + Hand.OffsetFromShoulder;
-		float NewDistance = Rope->FindNearestDistance(Desired, Hand.RopeDistance, RopeSlideWindow);
+		float NewDistance = S->FindNearestRopeDistanceForTether(Hand.TetherId, Desired, Hand.RopeDistance, RopeSlideWindow);
 
 		// And when you walk away from a knot, the rope is pulled through your hand: there must
 		// always be at least enough rope between the knot and your hand to reach your shoulder.
 		// This is what slides the hand to the end, where it starts to pull.
+		// (Knots measured on the body's side of any doorway the rope runs through.)
 		const float MinFromStart = Rope->IsTied(EEgRopeEnd::Start)
-			? FVector::Dist(Shoulder, Rope->GetTie(EEgRopeEnd::Start)->GetGripLocation()) - Hand.Length : 0.f;
+			? FVector::Dist(Shoulder, S->GetRopePointForTether(Hand.TetherId, 0.f)) - Hand.Length : 0.f;
 		const float MinFromEnd = Rope->IsTied(EEgRopeEnd::End)
-			? FVector::Dist(Shoulder, Rope->GetTie(EEgRopeEnd::End)->GetGripLocation()) - Hand.Length : 0.f;
+			? FVector::Dist(Shoulder, S->GetRopePointForTether(Hand.TetherId, Rope->Length)) - Hand.Length : 0.f;
 		if (MinFromStart + MinFromEnd <= Rope->Length)
 		{
 			NewDistance = FMath::Clamp(NewDistance, FMath::Max(MinFromStart, 0.f), Rope->Length - FMath::Max(MinFromEnd, 0.f));
@@ -285,7 +310,7 @@ bool UEgHandsComponent::TickRopeHold(FEgHand& Hand, float DeltaTime)
 	S->SetRopeGrip(Hand.TetherId, Hand.RopeDistance, bPinned);
 	S->SetMaxLength(Hand.TetherId, Hand.Length);
 
-	Hand.Location = Rope->GetPoint(Hand.RopeDistance);
+	Hand.Location = S->GetRopePointForTether(Hand.TetherId, Hand.RopeDistance);
 	Hand.OffsetFromShoulder = (Hand.Location - Shoulder).GetClampedToMaxSize(ArmLength);
 	return true;
 }

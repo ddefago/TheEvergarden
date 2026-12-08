@@ -25,7 +25,15 @@ class THEEVERGARDEN_API AEgPlayerController : public APlayerController
 	GENERATED_BODY()
 
 public:
+	AEgPlayerController();
+
 	virtual void UpdateRotation(float DeltaTime) override;
+
+	/**
+	 * The pawn just went through a doorway and turned by Rotation: turn the view with it, so
+	 * you keep looking the same way relative to your body.
+	 */
+	void ApplyPortalRotation(const FQuat& Rotation);
 
 	/** Rotation from gravity space to world space. Its up axis is the pawn's up. */
 	FQuat GetGravityBasis() const { return GravityBasis; }

@@ -162,31 +162,61 @@ void AEgRope::Tick(float DeltaSeconds)
 		return;
 	}
 
-	TArray<FVector> Points;
-	Points.Reserve(Rope->Particles.Num());
-	for (const FEgRopeParticle& Particle : Rope->Particles)
+	// A link through a doorway is drawn twice, once on each side: from each particle to where
+	// its neighbour would be on this side. The doorway's view clips the half that pokes past
+	// the opening, and each half lines up with the other through it.
+	const TArray<FEgRopeParticle>& Particles = Rope->Particles;
+	TArray<FVector> Pieces;
+	Pieces.Reserve(FMath::Max(Particles.Num() - 1, 0) * 2 + 8);
+	for (int32 I = 0; I + 1 < Particles.Num(); ++I)
 	{
-		Points.Add(Particle.Position);
+		const FVector A = Particles[I].Position;
+		const FVector B = Particles[I + 1].Position;
+		if (Rope->HasPortals() && Rope->SegmentPaths.IsValidIndex(I) && !Rope->SegmentPaths[I].IsEmpty())
+		{
+			const FTransform BToA = Rope->GetSegmentBToA(I);
+			Pieces.Add(A);
+			Pieces.Add(BToA.TransformPosition(B));
+			Pieces.Add(BToA.InverseTransformPosition(A));
+			Pieces.Add(B);
+		}
+		else
+		{
+			Pieces.Add(A);
+			Pieces.Add(B);
+		}
 	}
-	DrawSegments(Points);
+	DrawPieces(Pieces);
 }
 
 void AEgRope::DrawSegments(const TArray<FVector>& Points)
+{
+	TArray<FVector> Pieces;
+	Pieces.Reserve(FMath::Max(Points.Num() - 1, 0) * 2);
+	for (int32 I = 0; I + 1 < Points.Num(); ++I)
+	{
+		Pieces.Add(Points[I]);
+		Pieces.Add(Points[I + 1]);
+	}
+	DrawPieces(Pieces);
+}
+
+void AEgRope::DrawPieces(const TArray<FVector>& Pieces)
 {
 	if (!Segments)
 	{
 		return;
 	}
 
-	const int32 Count = FMath::Max(Points.Num() - 1, 0);
+	const int32 Count = Pieces.Num() / 2;
 	const float Thickness = Radius * 2.f / 100.f; // the engine cylinder is 100 cm wide and tall
 
 	TArray<FTransform> Transforms;
 	Transforms.Reserve(Count);
 	for (int32 I = 0; I < Count; ++I)
 	{
-		const FVector A = Points[I];
-		const FVector B = Points[I + 1];
+		const FVector A = Pieces[I * 2];
+		const FVector B = Pieces[I * 2 + 1];
 		const FVector AB = B - A;
 		const float Len = AB.Size();
 		const FQuat Rotation = Len > UE_KINDA_SMALL_NUMBER ? FRotationMatrix::MakeFromZ(AB / Len).ToQuat() : FQuat::Identity;

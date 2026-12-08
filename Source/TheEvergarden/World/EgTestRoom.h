@@ -26,6 +26,14 @@ class UPointLightComponent;
  * into one and its surface becomes your floor), a crate resting on a wall with its own sideways
  * gravity, and a rope hanging from the ceiling.
  *
+ * Milestone 4 (doorways) builds a second, closed room (an EgAnnexRoom) out past the +Y wall,
+ * reachable only through doorways, and four doorways (pairs of EgPortals):
+ *  - Main: from the main room floor (by the -X wall) into the annex floor.
+ *  - Wall: from the annex floor out of a doorway standing on the annex's +Y wall.
+ *  - Ceiling: from the annex floor out of a doorway hanging upside down from its ceiling.
+ *  - Shortcut: from the annex floor out onto the main room's ledge.
+ * Main and Wall start open (2 tokens); Ceiling and Shortcut start closed.
+ *
  * Layout, in the room's local space (cm): floor top at Z=0 centred on the origin; walls at
  * X, Y = +-RoomSize/2; ceiling at Z = RoomHeight; ledge along the +X wall, its front face at
  * X = RoomSize/2 - LedgeDepth.
@@ -72,6 +80,7 @@ public:
 private:
 	void BuildMilestone2Props(const FActorSpawnParameters& Params);
 	void BuildMilestone3Props(const FActorSpawnParameters& Params);
+	void BuildMilestone4Props(const FActorSpawnParameters& Params);
 	void TrackSpawned(AActor* Actor);
 	float GetLedgeFrontX() const { return RoomSize * 0.5f - LedgeDepth; }
 

@@ -47,6 +47,12 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Evergarden|Gravity")
 	void SetGravityDirection(const FVector& NewDirection);
 
+	/**
+	 * Turn this thing's down along with the thing itself, as a doorway crossing does. Unlike
+	 * SetGravityDirection, a walking character keeps its footing: its floor turned with it.
+	 */
+	void RotateGravity(const FQuat& Rotation);
+
 	/** Unit direction this thing falls. */
 	UFUNCTION(BlueprintPure, Category = "Evergarden|Gravity")
 	FVector GetGravityDirection() const;
@@ -75,7 +81,7 @@ protected:
 
 private:
 	/** Push the current gravity into whatever the owner uses to fall. */
-	void Apply(bool bDirectionChanged);
+	void Apply(bool bDirectionChanged, bool bKeepFooting = false);
 
 	/** The owner's root physics body, if it is simulating. */
 	UPrimitiveComponent* GetSimulatingRoot() const;

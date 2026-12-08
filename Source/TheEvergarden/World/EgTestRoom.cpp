@@ -4,6 +4,9 @@
 #include "World/EgAnchor.h"
 #include "World/EgCrate.h"
 #include "World/EgRope.h"
+#include "World/EgAnnexRoom.h"
+#include "World/EgTokenPickup.h"
+#include "Portal/EgPortal.h"
 #include "Tether/EgHandleComponent.h"
 #include "Gravity/EgGravityComponent.h"
 #include "Gravity/EgGravityPad.h"
@@ -41,6 +44,14 @@ namespace EgTestRoomLayout
 	static const FVector WallCrateLocation(-200.f, 0.f, 200.f);  // Y is replaced: resting on the -Y wall
 	static const FVector CeilingRingXY(-100.f, -150.f, 0.f);
 	static constexpr float CeilingRopeClearance = 150.f;         // rope end hangs this high above the floor
+
+	// Milestone 4: doorways, and an annex room out past the +Y wall reachable only through them.
+	static const FVector AnnexOffset(0.f, 3000.f, 0.f);          // annex floor centre, in room space
+	static constexpr float AnnexSize = 1600.f;
+	static constexpr float AnnexHeight = 1000.f;
+	static const FVector AnnexCrateLocation(200.f, -200.f, 0.f);  // in annex space, between the doorways
+	static const FVector RoomTokenLocation(100.f, 500.f, 70.f);   // loose tokens, floating at waist height
+	static const FVector AnnexTokenLocation(-500.f, -500.f, 70.f); // (annex space)
 }
 
 AEgTestRoom::AEgTestRoom()
@@ -186,6 +197,7 @@ void AEgTestRoom::BuildTestAnchors()
 
 	BuildMilestone2Props(Params);
 	BuildMilestone3Props(Params);
+	BuildMilestone4Props(Params);
 
 	// A Player Start on the floor facing the ledge, unless the level already has one.
 	bool bHasPlayerStart = false;
@@ -425,6 +437,139 @@ void AEgTestRoom::BuildMilestone3Props(const FActorSpawnParameters& Params)
 			Rope->FreeEndLocation = FVector(0.f, 0.f, -Drop) * RoomTransform.GetScale3D().Reciprocal();
 			Rope->FinishSpawning(RopeTransform);
 			TrackSpawned(Rope);
+		}
+	}
+}
+
+void AEgTestRoom::BuildMilestone4Props(const FActorSpawnParameters& Params)
+{
+	using namespace EgTestRoomLayout;
+
+	UWorld* World = GetWorld();
+	const FTransform RoomTransform = GetActorTransform();
+
+	// ---- The annex: a closed room with no way in but doorways ----------------------------------
+	const FTransform AnnexTransform(GetActorQuat(), RoomTransform.TransformPosition(AnnexOffset));
+	AEgAnnexRoom* Annex = World->SpawnActorDeferred<AEgAnnexRoom>(AEgAnnexRoom::StaticClass(), AnnexTransform, nullptr, nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+	if (Annex)
+	{
+		Annex->RoomSize = AnnexSize;
+		Annex->RoomHeight = AnnexHeight;
+		Annex->FinishSpawning(AnnexTransform);
+		TrackSpawned(Annex);
+	}
+
+	// A doorway end: where its bottom edge sits, which way its front faces, which way is its up
+	// (the floor it stands on is under it). All in room space, or annex space with bInAnnex.
+	struct FEnd
+	{
+		FVector Location;
+		FVector Front;
+		FVector Up;
+		bool bInAnnex;
+	};
+
+	enum class EDoor { Closed, Open, Stuck };
+
+	auto SpawnEnd = [&](const FEnd& End, EDoor Door) -> AEgPortal*
+	{
+		const FTransform& Space = End.bInAnnex ? AnnexTransform : RoomTransform;
+		const FQuat LocalRotation = FRotationMatrix::MakeFromXZ(End.Front, End.Up).ToQuat();
+		const FTransform PortalTransform(Space.TransformRotation(LocalRotation), Space.TransformPosition(End.Location));
+		AEgPortal* Portal = World->SpawnActorDeferred<AEgPortal>(AEgPortal::StaticClass(), PortalTransform, nullptr, nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+		if (Portal)
+		{
+			Portal->bStartsOpen = Door != EDoor::Closed;
+			Portal->bStuckOpen = Door == EDoor::Stuck;
+			Portal->FinishSpawning(PortalTransform);
+			TrackSpawned(Portal);
+		}
+		return Portal;
+	};
+
+	auto SpawnDoorway = [&](const FEnd& A, const FEnd& B, EDoor Door)
+	{
+		AEgPortal* PortalA = SpawnEnd(A, Door);
+		AEgPortal* PortalB = SpawnEnd(B, Door);
+		if (PortalA && PortalB)
+		{
+			PortalA->LinkedPortal = PortalB;
+			PortalB->LinkedPortal = PortalA;
+		}
+	};
+
+	const FVector Up(0.f, 0.f, 1.f);
+	const float AnnexHalf = AnnexSize * 0.5f;
+
+	// The annex's four floor doorways stand around its middle, all facing the middle.
+
+	// You start with no tokens. Main is stuck open (always a way in and out), Wall holds a token
+	// (close it to take it), Ceiling and Shortcut are closed. Two loose tokens lie around.
+
+	// 1. Main: main room floor by the -X wall (walk in going -X) <-> annex floor (come out going +X).
+	SpawnDoorway(
+		{ FVector(-700.f, -600.f, 0.f), FVector(1.f, 0.f, 0.f), Up, false },
+		{ FVector(-450.f, 0.f, 0.f), FVector(1.f, 0.f, 0.f), Up, true },
+		EDoor::Stuck);
+
+	// 2. Wall: annex floor (walk in going +Y) <-> standing on the annex's +Y wall, facing +X.
+	SpawnDoorway(
+		{ FVector(0.f, 450.f, 0.f), FVector(0.f, -1.f, 0.f), Up, true },
+		{ FVector(-200.f, AnnexHalf, 500.f), FVector(1.f, 0.f, 0.f), FVector(0.f, -1.f, 0.f), true },
+		EDoor::Open);
+
+	// 3. Ceiling: annex floor (walk in going +X) <-> hanging upside down from the annex ceiling.
+	SpawnDoorway(
+		{ FVector(450.f, 0.f, 0.f), FVector(-1.f, 0.f, 0.f), Up, true },
+		{ FVector(-300.f, 300.f, AnnexHeight), FVector(1.f, 0.f, 0.f), FVector(0.f, 0.f, -1.f), true },
+		EDoor::Closed);
+
+	// 4. Shortcut: annex floor (walk in going -Y) <-> the main room's ledge top, facing the room.
+	SpawnDoorway(
+		{ FVector(0.f, -450.f, 0.f), FVector(0.f, 1.f, 0.f), Up, true },
+		{ FVector(700.f, 650.f, LedgeHeight), FVector(-1.f, 0.f, 0.f), Up, false },
+		EDoor::Closed);
+
+	// Loose tokens: one in the main room, one in the annex.
+	const FVector TokenLocations[] = {
+		RoomTransform.TransformPosition(RoomTokenLocation),
+		AnnexTransform.TransformPosition(AnnexTokenLocation) };
+	for (const FVector& Location : TokenLocations)
+	{
+		if (AEgTokenPickup* Token = World->SpawnActor<AEgTokenPickup>(Location, GetActorRotation(), Params))
+		{
+			TrackSpawned(Token);
+		}
+	}
+
+	// A rope tied to a floor ring near the Main doorway, lying on the floor: carry its free end
+	// through the doorway into the annex (and tie it to the annex crate to haul the crate back).
+	{
+		const FVector RingLocal(-450.f, -850.f, 12.f);
+		AEgAnchor* Ring = World->SpawnActor<AEgAnchor>(RoomTransform.TransformPosition(RingLocal), GetActorRotation(), Params);
+		TrackSpawned(Ring);
+
+		const FTransform RopeTransform(GetActorRotation(), RoomTransform.TransformPosition(RingLocal));
+		AEgRope* Rope = World->SpawnActorDeferred<AEgRope>(AEgRope::StaticClass(), RopeTransform, nullptr, nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+		if (Rope)
+		{
+			const FVector Scale = RoomTransform.GetScale3D().Reciprocal();
+			Rope->Length = 850.f;
+			Rope->TieStartTo = Ring;
+			Rope->Waypoints.Add((FVector(-450.f, -250.f, 4.f) - RingLocal) * Scale);
+			Rope->FreeEndLocation = (FVector(-200.f, -250.f, 4.f) - RingLocal) * Scale;
+			Rope->FinishSpawning(RopeTransform);
+			TrackSpawned(Rope);
+		}
+	}
+
+	// A crate in the annex to drag through the wall doorway.
+	{
+		const float HalfSize = GetDefault<AEgCrate>()->Size * 0.5f;
+		const FVector Location = AnnexTransform.TransformPosition(AnnexCrateLocation + FVector(0.f, 0.f, HalfSize + 1.f));
+		if (AEgCrate* Crate = World->SpawnActor<AEgCrate>(Location, GetActorRotation(), Params))
+		{
+			TrackSpawned(Crate);
 		}
 	}
 }

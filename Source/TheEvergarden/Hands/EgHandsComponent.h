@@ -87,6 +87,9 @@ struct FEgHand
 	FVector OffsetFromShoulder = FVector::ZeroVector;
 
 	int32 TetherId = INDEX_NONE;
+
+	/** A full squeeze on a held handle fires its OnSqueezed once; let go of the trigger to fire again. */
+	bool bHandleSqueezeLatched = false;
 };
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FEgHandGripSignature, EEgHandSide, Side, UEgHandleComponent*, Handle);
@@ -134,6 +137,12 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Evergarden|Hands")
 	void ReleaseAll();
+
+	/**
+	 * The body just went through a doorway and turned by Rotation. Hands keep holding handles and
+	 * ropes: the tether (and the rope) now runs through the doorway.
+	 */
+	void OnOwnerCrossedPortal(const FQuat& Rotation);
 
 
 	// Queries

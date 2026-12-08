@@ -5,6 +5,8 @@
 #include "Core/EgInputConfig.h"
 #include "Core/EgPlayerController.h"
 #include "Gravity/EgGravityComponent.h"
+#include "Portal/EgPortal.h"
+#include "Portal/EgPortalSubsystem.h"
 #include "Tether/EgTetherSolver.h"
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
@@ -41,6 +43,8 @@ AEgCharacter::AEgCharacter(const FObjectInitializer& ObjectInitializer)
 	CameraBoom->bUsePawnControlRotation = true;
 	CameraBoom->bEnableCameraLag = true;
 	CameraBoom->CameraLagSpeed = 12.f;
+	// The camera manager keeps the camera out of walls instead, because it can see through doorways.
+	CameraBoom->bDoCollisionTest = false;
 
 	Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("Camera"));
 	Camera->SetupAttachment(CameraBoom, USpringArmComponent::SocketName);
@@ -134,6 +138,7 @@ void AEgCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompone
 	Input->BindAction(Config->GravityShareWithLookedAt, ETriggerEvent::Started, this, &AEgCharacter::GravityShareWithLookedAt);
 	Input->BindAction(Config->GravityResetMine, ETriggerEvent::Started, this, &AEgCharacter::GravityResetMine);
 	Input->BindAction(Config->GravityResetAll, ETriggerEvent::Started, this, &AEgCharacter::GravityResetAll);
+	Input->BindAction(Config->ToggleDoorway, ETriggerEvent::Started, this, &AEgCharacter::ToggleLookedAtDoorway);
 }
 
 void AEgCharacter::Move(const FInputActionValue& Value)
@@ -308,4 +313,74 @@ void AEgCharacter::GravityResetAll()
 		}
 	}
 	EgGravityTools::Say(TEXT("Gravity: everything's down is back to normal"));
+}
+
+// ------------------------------------------------------------------------------------------------
+// Doorways
+
+void AEgCharacter::CrossPortal(const FTransform& T)
+{
+	const FQuat R = T.GetRotation();
+
+	// Hands first: free hands turn with the body, rope hands let go (ropes don't cross yet).
+	if (Hands)
+	{
+		Hands->OnOwnerCrossedPortal(R);
+	}
+
+	// The camera's lag remembers where it was: carry that memory through too, so the camera
+	// glides on from where it is instead of sweeping across the world.
+	if (CameraBoom)
+	{
+		CameraBoom->PreviousDesiredLoc = T.TransformPosition(CameraBoom->PreviousDesiredLoc);
+		CameraBoom->PreviousArmOrigin = T.TransformPosition(CameraBoom->PreviousArmOrigin);
+		CameraBoom->PreviousDesiredRot = (R * CameraBoom->PreviousDesiredRot.Quaternion()).Rotator();
+	}
+
+	SetActorLocationAndRotation(T.TransformPosition(GetActorLocation()), R * GetActorQuat(), false, nullptr, ETeleportType::TeleportPhysics);
+
+	// Your own down turns with you, so the floor you walk onto is still your floor.
+	if (Gravity)
+	{
+		Gravity->RotateGravity(R);
+	}
+
+	if (UCharacterMovementComponent* Movement = GetCharacterMovement())
+	{
+		Movement->Velocity = R.RotateVector(Movement->Velocity);
+		Movement->OnTeleported();
+	}
+
+	if (AEgPlayerController* PC = Cast<AEgPlayerController>(GetController()))
+	{
+		PC->ApplyPortalRotation(R);
+	}
+}
+
+void AEgCharacter::ToggleLookedAtDoorway()
+{
+	FHitResult Hit;
+	FVector Start;
+	FVector End;
+	const bool bHit = TraceView(Hit, Start, End);
+	if (bHit)
+	{
+		End = Hit.ImpactPoint;
+	}
+
+	// Looking at the frame or the closed panel, or through the open opening.
+	AEgPortal* Portal = bHit ? Cast<AEgPortal>(Hit.GetActor()) : nullptr;
+	if (!Portal)
+	{
+		if (UEgPortalSubsystem* Portals = UEgPortalSubsystem::Get(this))
+		{
+			Portal = Portals->FindPortalCrossed(Start, End);
+		}
+	}
+	if (!Portal)
+	{
+		EgGravityTools::Say(TEXT("Doorway: no doorway in view"));
+		return;
+	}
+	Portal->ToggleDoor();
 }

@@ -76,7 +76,10 @@ private:
 	static UEgHandleComponent* FindNearestHandleOn(const AActor* Actor, const FVector& WorldPoint);
 	void GetLayout(TArray<FVector>& OutPath, UEgHandleComponent*& OutStartTie, UEgHandleComponent*& OutEndTie) const;
 	int32 GetSegmentCount() const;
+	/** Draw a chain of points as one piece of rope per neighbouring pair. */
 	void DrawSegments(const TArray<FVector>& Points);
+	/** Draw one piece of rope per (start, end) pair: Pieces holds 2 points per piece. */
+	void DrawPieces(const TArray<FVector>& Pieces);
 	void HandleGravityChanged(UEgGravityComponent* ChangedGravity, const FVector& NewGravity);
 
 	UPROPERTY(VisibleAnywhere, Category = "Evergarden")
